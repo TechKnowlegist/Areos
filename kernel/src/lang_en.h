@@ -29,6 +29,10 @@
 #define STR_NET_READY_1      "Network: connected, address "
 #define STR_NET_READY_2      "."
 
+#define STR_BOOT_DISK_READY   "Disk: ready. Your files and settings are kept."
+#define STR_BOOT_DISK_NEW     "Disk: it was blank, so it's now set up for AREOS."
+#define STR_BOOT_DISK_STRANGE "Disk: there's something on it AREOS can't read, so it was left alone."
+#define STR_BOOT_DISK_NONE    "Disk: none. Files and settings last until AREOS turns off."
 #define STR_BOOT_TIMER      "Timer: ticking 1000 times a second."
 #define STR_BOOT_APPS_1     "Apps: "
 #define STR_BOOT_APPS_2     " found. Type apps to see them."

@@ -41,6 +41,22 @@
 #define AREOS_SYS_TCP_RECEIVE    22
 #define AREOS_SYS_TCP_CLOSE      23
 #define AREOS_SYS_NET_ADDRESS    24
+#define AREOS_SYS_FILE_OPEN      25
+#define AREOS_SYS_FILE_READ      26
+#define AREOS_SYS_FILE_WRITE     27
+#define AREOS_SYS_FILE_SEEK      28
+#define AREOS_SYS_FILE_SIZE      29
+#define AREOS_SYS_FILE_CLOSE     30
+#define AREOS_SYS_FOLDER_OPEN    31
+#define AREOS_SYS_FOLDER_NEXT    32
+#define AREOS_SYS_FOLDER_MAKE    33
+#define AREOS_SYS_FILE_REMOVE    34
+#define AREOS_SYS_FILE_RENAME    35
+#define AREOS_SYS_DISK_INFO      36
+#define AREOS_SYS_SOUND_ROOM     37
+#define AREOS_SYS_SOUND_PLAY     38
+#define AREOS_SYS_SET_ARGUMENT   39
+#define AREOS_SYS_GET_ARGUMENT   40
 
 // Settings (they last until AREOS is turned off). MUST match kernel/src/settings.h.
 #define AREOS_SETTING_SETUP_DONE  0   // 1 once setup has been finished
@@ -283,6 +299,106 @@ static inline bool areos_app_name(int index, char *buffer, size_t size) {
 // no such app. (You still need to exit for it to happen.)
 static inline bool areos_launch(const char *name, bool come_back) {
     return areos_syscall(AREOS_SYS_LAUNCH, (uint64_t)name, come_back ? 1 : 0) == 0;
+}
+
+// Hand the next app something to work on, like the path of a file.
+static inline void areos_set_argument(const char *text) {
+    areos_syscall(AREOS_SYS_SET_ARGUMENT, (uint64_t)text, 0);
+}
+// What this app was given ("" if nothing).
+static inline void areos_get_argument(char *buffer, size_t size) {
+    buffer[0] = '\0';
+    areos_syscall(AREOS_SYS_GET_ARGUMENT, (uint64_t)buffer, size);
+}
+
+// ---- Files ----
+// Paths start from the top of the disk: "/Documents/Shopping.txt". Files that
+// came on the AREOS disc can be read as "disc:/name". Calls return a negative
+// number (one of these) if something went wrong.
+
+#define AREOS_FILE_FAILED     (-1)
+#define AREOS_FILE_NOT_FOUND  (-2)
+#define AREOS_FILE_EXISTS     (-3)
+#define AREOS_FILE_FULL       (-4)
+#define AREOS_FILE_NO_DISK    (-5)
+#define AREOS_FILE_NOT_EMPTY  (-6)
+#define AREOS_FILE_BAD_NAME   (-7)
+
+#define AREOS_FILE_READ     0      // must exist
+#define AREOS_FILE_REPLACE  1      // start again from empty (or make a new one)
+#define AREOS_FILE_UPDATE   2      // keep what's there (or make a new one)
+
+struct areos_file_info {
+    char name[256];
+    uint64_t size;
+    uint16_t year;
+    uint8_t month, day, hour, minute;  // when it last changed
+    uint8_t is_folder;
+    uint8_t unused;
+};
+
+struct areos_disk_info {
+    uint64_t total, free;    // in bytes
+    uint32_t state;          // 0 = no disk, 1 = ready, 2 = ready and brand new, 3 = can't be read
+    uint32_t unused;
+};
+
+// Open a file. Returns a handle for the calls below.
+static inline int areos_file_open(const char *path, int mode) {
+    return (int)areos_syscall(AREOS_SYS_FILE_OPEN, (uint64_t)path, (uint64_t)mode);
+}
+// Read the next `length` bytes. Returns how many there were (0 at the end).
+static inline int64_t areos_file_read(int handle, void *buffer, uint64_t length) {
+    return (int64_t)areos_syscall3(AREOS_SYS_FILE_READ, (uint64_t)handle, (uint64_t)buffer, length);
+}
+static inline int64_t areos_file_write(int handle, const void *data, uint64_t length) {
+    return (int64_t)areos_syscall3(AREOS_SYS_FILE_WRITE, (uint64_t)handle, (uint64_t)data, length);
+}
+// Move to a place in the file, counted in bytes from the start.
+static inline int areos_file_seek(int handle, uint64_t offset) {
+    return (int)areos_syscall(AREOS_SYS_FILE_SEEK, (uint64_t)handle, offset);
+}
+static inline int64_t areos_file_size(int handle) {
+    return (int64_t)areos_syscall(AREOS_SYS_FILE_SIZE, (uint64_t)handle, 0);
+}
+static inline int areos_file_close(int handle) {
+    return (int)areos_syscall(AREOS_SYS_FILE_CLOSE, (uint64_t)handle, 0);
+}
+
+// Look through a folder: open it, call areos_folder_next until it isn't 1,
+// then areos_file_close.
+static inline int areos_folder_open(const char *path) {
+    return (int)areos_syscall(AREOS_SYS_FOLDER_OPEN, (uint64_t)path, 0);
+}
+static inline int areos_folder_next(int handle, struct areos_file_info *info) {
+    return (int)areos_syscall(AREOS_SYS_FOLDER_NEXT, (uint64_t)handle, (uint64_t)info);
+}
+
+static inline int areos_folder_make(const char *path) {
+    return (int)areos_syscall(AREOS_SYS_FOLDER_MAKE, (uint64_t)path, 0);
+}
+// Delete a file, or a folder with nothing in it.
+static inline int areos_file_remove(const char *path) {
+    return (int)areos_syscall(AREOS_SYS_FILE_REMOVE, (uint64_t)path, 0);
+}
+// Rename a file or folder, or move it somewhere else.
+static inline int areos_file_rename(const char *from, const char *to) {
+    return (int)areos_syscall(AREOS_SYS_FILE_RENAME, (uint64_t)from, (uint64_t)to);
+}
+static inline void areos_disk_info(struct areos_disk_info *info) {
+    areos_syscall(AREOS_SYS_DISK_INFO, (uint64_t)info, 0);
+}
+
+// ---- Sound ----
+// 48,000 samples a second, left and right in turn. A "frame" is one of each.
+
+// How many frames can be queued right now (0 if there's no sound card).
+static inline uint32_t areos_sound_room(void) {
+    return (uint32_t)areos_syscall(AREOS_SYS_SOUND_ROOM, 0, 0);
+}
+// Queue some sound. Returns how many frames were taken.
+static inline uint32_t areos_sound_play(const int16_t *samples, uint32_t frames) {
+    return (uint32_t)areos_syscall(AREOS_SYS_SOUND_PLAY, (uint64_t)samples, frames);
 }
 
 // ---- Power ----

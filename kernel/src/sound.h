@@ -22,6 +22,12 @@ void sound_flush(void);
 // Is anything still waiting to play?
 bool sound_busy(void);
 
+// Sound made by a program: 48,000 samples a second, left and right in turn.
+// One "frame" is one left and one right sample. It's mixed in with speech.
+uint32_t sound_app_room(void);            // frames that fit right now
+void sound_app_queue(const int16_t *samples, uint32_t frames);
+void sound_app_stop(void);
+
 // Loudness, 0 (silent) to 100 (full).
 void sound_set_volume(int percent);
 

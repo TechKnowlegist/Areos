@@ -1,8 +1,8 @@
-// files.h - the files AREOS was booted with.
+// files.h - finding apps, and the other files AREOS came with.
 //
-// AREOS can't read disks yet. Instead, the bootloader loads the apps
-// into memory at boot (Limine calls them "modules"), and this list
-// remembers where each one is.
+// The bootloader loads the apps on the disc into memory at boot (Limine calls
+// them "modules"), and this list remembers where each one is. Apps on the
+// disk are loaded when they're needed. For ordinary files, see storage.h.
 
 #ifndef AREOS_FILES_H
 #define AREOS_FILES_H
@@ -21,7 +21,11 @@ void files_init(struct limine_module_response *modules);
 size_t files_count(void);
 const struct file *files_get(size_t index);
 
-// Find a file by name. "hello" also finds "hello.arx". NULL if none.
+// Find an app by name. "hello" also finds "hello.arx", and a full path like
+// "/Apps/game.arx" finds one on the disk. NULL if none.
 const struct file *files_find(const char *name);
+
+// A file on the disc that isn't an app, by name. NULL if none.
+const struct file *files_find_on_disc(const char *name);
 
 #endif

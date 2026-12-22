@@ -6,10 +6,19 @@
 #include "timer.h"
 #include "interrupts.h"
 #include "platform.h"
+#include "settings.h"
+#include "storage.h"
 #include "cpu.h"
 #include "lang_en.h"
 
+// Nothing should be lost when the power goes.
+static void save_everything(void) {
+    settings_save(true);
+    storage_close_all();
+}
+
 void power_off(void) {
+    save_everything();
     graphics_stop();  // so any message below can be seen
     console_print(STR_TURNING_OFF "\n");
     platform_power_off();
@@ -23,6 +32,7 @@ void power_off(void) {
 }
 
 void power_restart(void) {
+    save_everything();
     graphics_stop();
     console_print(STR_RESTARTING "\n");
     platform_restart();

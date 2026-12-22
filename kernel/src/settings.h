@@ -1,8 +1,7 @@
 // settings.h - choices made in setup (theme, language, your name...).
 //
-// AREOS can't save to a disk yet, so settings live in memory: they last
-// until the computer is turned off. Programs read and change them by
-// number (see apps/include/areos.h for what each number means).
+// They're saved to the disk, so AREOS remembers them. Programs read and change
+// them by number (see apps/include/areos.h for what each number means).
 
 #ifndef AREOS_SETTINGS_H
 #define AREOS_SETTINGS_H
@@ -30,5 +29,9 @@
 
 bool settings_get(uint64_t id, uint64_t *value);
 bool settings_set(uint64_t id, uint64_t value);
+
+void settings_load(void);           // once, at start-up
+// Save them if anything changed. With `now` false, waits for a quiet moment.
+void settings_save(bool now);
 
 #endif

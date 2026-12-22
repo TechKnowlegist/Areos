@@ -19,6 +19,8 @@
 #include "timer.h"
 #include "platform.h"
 #include "serial.h"
+#include "settings.h"
+#include "storage.h"
 
 // Set the base revision to 6, this is recommended as this is the latest
 // base revision described by the Limine boot protocol specification.
@@ -154,6 +156,15 @@ void kmain(void) {
 
     // The network (before any program starts: see vmm_map_hardware).
     net_init();
+
+    // The disk, and everything you chose last time.
+    switch (storage_init()) {
+    case STORAGE_READY:   console_print(STR_BOOT_DISK_READY "\n"); break;
+    case STORAGE_NEW:     console_print(STR_BOOT_DISK_NEW "\n"); break;
+    case STORAGE_STRANGE: console_print(STR_BOOT_DISK_STRANGE "\n"); break;
+    case STORAGE_NONE:    console_print(STR_BOOT_DISK_NONE "\n"); break;
+    }
+    settings_load();
 
     // The built-in screen reader: a voice, through the sound card.
     speech_init();

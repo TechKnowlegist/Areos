@@ -139,12 +139,19 @@ void graphics_draw(const uint32_t *pixels, uint32_t width, uint32_t height) {
         }
         return;
     }
+    // Zoomed: work out one screen row, then repeat it for each row it covers.
     for (uint32_t y = 0; y < shown_height; y++) {
-        const uint32_t *source_row = pixels + (size_t)(y / scale) * width;
-        volatile uint32_t *row = (volatile uint32_t *)(base + (size_t)(top + y) * screen->pitch) + left;
-        for (uint32_t x = 0; x < shown_width; x++) {
-            uint32_t color = source_row[x / scale] & 0x00FFFFFF;
-            row[x] = direct ? color : convert(color);
+        uint32_t *row = (uint32_t *)(base + (size_t)(top + y) * screen->pitch) + left;
+        if (y % scale != 0) {
+            memcpy(row, (uint8_t *)row - (y % scale) * screen->pitch, (size_t)shown_width * 4);
+            continue;
+        }
+        const uint32_t *source = pixels + (size_t)(y / scale) * width;
+        uint32_t x = 0;
+        for (uint32_t s = 0; x < shown_width; s++) {
+            uint32_t color = source[s] & 0x00FFFFFF;
+            if (!direct) color = convert(color);
+            for (uint32_t k = 0; k < scale && x < shown_width; k++) row[x++] = color;
         }
     }
 }

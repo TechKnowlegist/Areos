@@ -7,6 +7,9 @@
 #include "interrupts.h"
 #include "memory.h"
 #include "graphics.h"
+#include "settings.h"
+#include "sound.h"
+#include "storage.h"
 
 // Where things go in a program's memory (its own private half).
 #define USER_STACK_TOP     0x0000700000000000ULL
@@ -189,7 +192,10 @@ const char *process_format_name(const void *file, size_t size) {
     return NULL;
 }
 
+static void take_argument(void);
+
 struct run_result process_run(const void *file, size_t size) {
+    take_argument();
     struct run_result result = { .status = RUN_BAD_FORMAT };
     if (!is_elf(file, size) && !is_native(file, size)) {
         return result;
@@ -230,6 +236,9 @@ struct run_result process_run(const void *file, size_t size) {
 
 void process_exit(uint64_t exit_code) {
     graphics_stop();  // if the program left graphics on, put the text screen back
+    storage_close_all();
+    sound_app_stop();
+    settings_save(true);
     current.result.exit_code = exit_code;
     current.running = false;
     vmm_switch_to_kernel();
@@ -263,6 +272,9 @@ uint64_t process_more_memory(uint64_t bytes) {
 
 // ---- Launching another app ----
 
+static char argument[LAUNCH_ARGUMENT_MAX];     // for the next program
+static char argument_now[LAUNCH_ARGUMENT_MAX]; // for the running one
+
 static struct {
     bool requested;
     bool come_back;
@@ -279,6 +291,16 @@ void process_request_launch(const char *name, bool come_back) {
     launch.requested = true;
 }
 
+void process_set_argument(const char *text) {
+    size_t i = 0;
+    for (; text[i] != '\0' && i < LAUNCH_ARGUMENT_MAX - 1; i++) argument[i] = text[i];
+    argument[i] = '\0';
+}
+
+const char *process_argument(void) {
+    return argument_now;
+}
+
 bool process_take_launch(char *name, bool *come_back) {
     if (!launch.requested) {
         return false;
@@ -289,4 +311,10 @@ bool process_take_launch(char *name, bool *come_back) {
     *come_back = launch.come_back;
     launch.requested = false;
     return true;
+}
+
+// The argument belongs to exactly one run.
+static void take_argument(void) {
+    for (size_t i = 0; i < LAUNCH_ARGUMENT_MAX; i++) argument_now[i] = argument[i];
+    argument[0] = '\0';
 }

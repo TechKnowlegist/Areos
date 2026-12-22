@@ -39,7 +39,23 @@
 #define SYS_TCP_RECEIVE      22  // tcp_receive(handle, buffer, max) - bytes, 0 = none yet, error = finished
 #define SYS_TCP_CLOSE        23  // tcp_close(handle)
 #define SYS_NET_ADDRESS      24  // net_address()                - our address (0 = no network)
-#define SYS_COUNT            25
+#define SYS_FILE_OPEN        25  // file_open(path, mode) - handle, or a negative error
+#define SYS_FILE_READ        26  // file_read(handle, buffer, length) - bytes, 0 = the end
+#define SYS_FILE_WRITE       27  // file_write(handle, data, length) - bytes
+#define SYS_FILE_SEEK        28  // file_seek(handle, offset)
+#define SYS_FILE_SIZE        29  // file_size(handle)
+#define SYS_FILE_CLOSE       30  // file_close(handle)
+#define SYS_FOLDER_OPEN      31  // folder_open(path) - handle
+#define SYS_FOLDER_NEXT      32  // folder_next(handle, info) - 1, or 0 when finished
+#define SYS_FOLDER_MAKE      33  // folder_make(path)
+#define SYS_FILE_REMOVE      34  // file_remove(path) - also removes an empty folder
+#define SYS_FILE_RENAME      35  // file_rename(from, to) - moves, too
+#define SYS_DISK_INFO        36  // disk_info(info)
+#define SYS_SOUND_ROOM       37  // sound_room() - frames that can be queued now
+#define SYS_SOUND_PLAY       38  // sound_play(samples, frames) - 48 kHz stereo; frames accepted
+#define SYS_SET_ARGUMENT     39  // set_argument(text) - for the next app launched
+#define SYS_GET_ARGUMENT     40  // get_argument(buffer, size) - what this app was given
+#define SYS_COUNT            41
 
 struct interrupt_frame;
 void syscall_dispatch(struct interrupt_frame *frame);

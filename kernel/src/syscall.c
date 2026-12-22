@@ -19,6 +19,8 @@
 #include "settings.h"
 #include "files.h"
 #include "power.h"
+#include "sound.h"
+#include "storage.h"
 
 #define WRITE_MAX_LENGTH  (1024 * 1024)  // biggest single write
 #define SLEEP_MAX_MS      (60 * 60 * 1000)
@@ -77,6 +79,55 @@ static uint64_t do_app_name(uint64_t index, uint64_t buffer, uint64_t size) {
     return i;
 }
 
+#define FILE_CHUNK_MAX (64 * 1024 * 1024)   // biggest single read or write
+
+// Two paths can be in play at once (renaming).
+static char path_a[PATH_MAX_LENGTH], path_b[PATH_MAX_LENGTH];
+
+// Everything to do with files. The disk can take a moment, so interrupts stay
+// on meanwhile: the voice, the clock and the network carry on.
+static uint64_t file_call(uint64_t number, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+    int64_t result = -1;
+    switch (number) {
+    case SYS_FILE_OPEN:
+        if (copy_name_from_user(arg1, path_a, sizeof(path_a))) result = storage_open(path_a, (int)arg2);
+        break;
+    case SYS_FILE_READ:
+        if (arg3 <= FILE_CHUNK_MAX && vmm_user_range_ok(arg2, arg3)) result = storage_read((int)arg1, (void *)arg2, arg3);
+        break;
+    case SYS_FILE_WRITE:
+        if (arg3 <= FILE_CHUNK_MAX && vmm_user_range_ok(arg2, arg3)) result = storage_write((int)arg1, (const void *)arg2, arg3);
+        break;
+    case SYS_FILE_SEEK:   result = storage_seek((int)arg1, arg2); break;
+    case SYS_FILE_SIZE:   result = storage_size((int)arg1); break;
+    case SYS_FILE_CLOSE:  result = storage_close((int)arg1); break;
+    case SYS_FOLDER_OPEN:
+        if (copy_name_from_user(arg1, path_a, sizeof(path_a))) result = storage_folder_open(path_a);
+        break;
+    case SYS_FOLDER_NEXT:
+        if (vmm_user_range_ok(arg2, sizeof(struct file_info))) result = storage_folder_next((int)arg1, (struct file_info *)arg2);
+        break;
+    case SYS_FOLDER_MAKE:
+        if (copy_name_from_user(arg1, path_a, sizeof(path_a))) result = storage_make_folder(path_a);
+        break;
+    case SYS_FILE_REMOVE:
+        if (copy_name_from_user(arg1, path_a, sizeof(path_a))) result = storage_remove(path_a);
+        break;
+    case SYS_FILE_RENAME:
+        if (copy_name_from_user(arg1, path_a, sizeof(path_a)) && copy_name_from_user(arg2, path_b, sizeof(path_b))) {
+            result = storage_rename(path_a, path_b);
+        }
+        break;
+    case SYS_DISK_INFO:
+        if (vmm_user_range_ok(arg1, sizeof(struct disk_info))) {
+            storage_disk_info((struct disk_info *)arg1);
+            result = 0;
+        }
+        break;
+    }
+    return (uint64_t)result;
+}
+
 void syscall_dispatch(struct interrupt_frame *frame) {
     uint64_t number = frame_call_number(frame);
     uint64_t arg1 = frame_call_detail(frame, 0);
@@ -101,6 +152,7 @@ void syscall_dispatch(struct interrupt_frame *frame) {
 
     case SYS_SLEEP_MS:
         interrupts_enable();
+        settings_save(false);   // a quiet moment: keep any changes
         timer_sleep_ms(arg1 > SLEEP_MAX_MS ? SLEEP_MAX_MS : arg1);
         interrupts_disable();
         result = 0;
@@ -259,6 +311,45 @@ void syscall_dispatch(struct interrupt_frame *frame) {
 
     case SYS_NET_ADDRESS:
         result = net_address();
+        break;
+
+    case SYS_FILE_OPEN: case SYS_FILE_READ: case SYS_FILE_WRITE: case SYS_FILE_SEEK:
+    case SYS_FILE_SIZE: case SYS_FILE_CLOSE: case SYS_FOLDER_OPEN: case SYS_FOLDER_NEXT:
+    case SYS_FOLDER_MAKE: case SYS_FILE_REMOVE: case SYS_FILE_RENAME: case SYS_DISK_INFO:
+        interrupts_enable();
+        result = file_call(number, arg1, arg2, arg3);
+        interrupts_disable();
+        break;
+
+    case SYS_SOUND_ROOM:
+        result = sound_app_room();
+        break;
+
+    case SYS_SOUND_PLAY: {
+        uint64_t room = sound_app_room();
+        if (arg2 > room) arg2 = room;
+        if (vmm_user_range_ok(arg1, arg2 * 4)) {
+            sound_app_queue((const int16_t *)arg1, (uint32_t)arg2);
+            result = arg2;
+        }
+        break;
+    }
+
+    case SYS_SET_ARGUMENT:
+        if (copy_name_from_user(arg1, path_a, LAUNCH_ARGUMENT_MAX)) {
+            process_set_argument(path_a);
+            result = 0;
+        }
+        break;
+
+    case SYS_GET_ARGUMENT:
+        if (arg2 > 0 && vmm_user_range_ok(arg1, arg2)) {
+            const char *text = process_argument();
+            uint64_t i = 0;
+            for (; text[i] != '\0' && i < arg2 - 1; i++) ((char *)arg1)[i] = text[i];
+            ((char *)arg1)[i] = '\0';
+            result = i;
+        }
         break;
 
     default:

@@ -205,9 +205,10 @@ $(IMAGE_NAME).iso: limine-binary/limine kernel apps
 	# Put the apps on the disc, and tell Limine to load each one for AREOS.
 	mkdir -p iso_root/apps
 	cp apps/bin-$(ARCH)/*.arx iso_root/apps/
+	cp apps/doom/data/freedoom1.wad apps/doom/data/freedoom-licence.txt iso_root/apps/
 	# Each boot menu entry needs its own list of apps, so add them after
 	# every "path:" line.
-	for app in $$(ls -r apps/bin-$(ARCH)/*.arx); do \
+	for app in apps/doom/data/freedoom1.wad $$(ls -r apps/bin-$(ARCH)/*.arx); do \
 		sed -i "/^    path: /a\\    module_path: boot():/apps/$$(basename $$app)" iso_root/boot/limine/limine.conf; \
 	done
 ifeq ($(ARCH),x86_64)

@@ -60,6 +60,34 @@ static volatile uint32_t ring_read = 0, ring_write = 0;
 static int16_t previous_sample = 0;       // for smoothing between samples
 static volatile bool flush_requested = false;
 
+// Sound from a program (a game, say): 48 kHz stereo, mixed in with speech.
+#define APP_RING_FRAMES 8192             // about a sixth of a second
+static int16_t app_ring[APP_RING_FRAMES * 2];
+static volatile uint32_t app_read = 0, app_write = 0;   // counted in frames, never wrapped
+
+uint32_t sound_app_room(void) {
+    return ready ? APP_RING_FRAMES - (app_write - app_read) : 0;
+}
+
+void sound_app_queue(const int16_t *samples, uint32_t frames) {
+    uint32_t w = app_write;
+    for (uint32_t i = 0; i < frames; i++, w++) {
+        uint32_t at = w % APP_RING_FRAMES * 2;
+        app_ring[at] = samples[i * 2];
+        app_ring[at + 1] = samples[i * 2 + 1];
+    }
+    app_write = w;
+}
+
+void sound_app_stop(void) {
+    app_read = app_write;
+}
+
+static int16_t mix(int32_t a, int32_t b) {
+    int32_t sum = a + b;
+    return (int16_t)(sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum);
+}
+
 bool sound_init(void) {
     struct pci_device card;
     if (!pci_find(AC97_VENDOR, AC97_DEVICE, &card)) {
@@ -161,6 +189,15 @@ static void fill(int16_t *out) {
         previous_sample = (int16_t)next;
     }
     ring_read = r;
+
+    uint32_t from = app_read, waiting = app_write - from;
+    if (waiting > BUFFER_FRAMES) waiting = BUFFER_FRAMES;
+    for (uint32_t i = 0; i < waiting; i++) {
+        uint32_t at = (from + i) % APP_RING_FRAMES * 2;
+        out[i * 2] = mix(out[i * 2], app_ring[at]);
+        out[i * 2 + 1] = mix(out[i * 2 + 1], app_ring[at + 1]);
+    }
+    app_read = from + waiting;
 }
 
 void sound_tick(void) {

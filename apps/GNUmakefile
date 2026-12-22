@@ -6,7 +6,7 @@
 #   ELF_APPS:    .arx with ELF inside (the standard format)
 #   NATIVE_APPS: .arx in the native AREOS format (packed by tools/arxpack)
 
-ELF_APPS    := hello oops starfield desktop jstest
+ELF_APPS    := hello oops starfield desktop jstest doom
 NATIVE_APPS := countdown
 FOLDER_APPS := desktop
 
@@ -137,6 +137,26 @@ $(BIN)/desktop/fonts.o: desktop/fonts.S $(wildcard desktop/fonts/*.ttf)
 
 $(foreach app,$(FOLDER_APPS),$(eval $(call FOLDER_APP_RULES,$(app))))
 
+# Doom: its engine, music player and sound live in doom/ (see doom/README.md).
+# It's other people's code, so it's built quietly, with its own small C library.
+DOOM_FLAGS := $(JSFLAGS) -fno-strict-aliasing -fcommon -DFEATURE_SOUND \
+              -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -DNORMALUNIX \
+              -DHAVE_INTTYPES_H -isystem ../kernel/freestanding-c-hdrs/include
+DOOM_INCLUDES := -include doom/music/newer_doom.h -I doom/libc -I doom/engine -I doom/music -I include
+DOOM_SRCS := $(wildcard doom/*.c doom/engine/*.c doom/music/*.c doom/libc/*.c)
+DOOM_OBJS := $(patsubst %.c,$(BIN)/%.o,$(DOOM_SRCS)) $(BIN)/doom/shared/clib.o $(BIN)/doom/shared/malloc.o
+# Text handling and memory are shared with the JavaScript engine, minus its printing.
+DOOM_RENAMES := $(foreach f,printf fprintf fputs fputc putc putchar fwrite fflush stdin stdout stderr exit abort,-D$(f)=unused_$(f))
+
+$(BIN)/doom/%.o: doom/%.c $(wildcard doom/*/*.h) include/areos.h
+	mkdir -p $(dir $@)
+	$(CC) $(DOOM_INCLUDES) $(DOOM_FLAGS) -c $< -o $@
+$(BIN)/doom/shared/%.o: js/libc/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(JSFLAGS) $(DOOM_RENAMES) -c $< -o $@
+$(BIN)/doom.elf: $(DOOM_OBJS) $(LIB) lib/app.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) $(DOOM_OBJS) $(LIB) -lgcc -o $@
+
 # ELF-inside apps: the ELF file simply gets the .arx name.
 $(addprefix $(BIN)/,$(addsuffix .arx,$(ELF_APPS))): $(BIN)/%.arx: $(BIN)/%.elf
 	cp $< $@
@@ -148,6 +168,19 @@ $(addprefix $(BIN)/,$(addsuffix .arx,$(NATIVE_APPS))): $(BIN)/%.arx: $(BIN)/%.el
 $(ARXPACK): ../tools/arxpack.c
 	mkdir -p ../tools/bin
 	$(HOST_CC) -O2 -Wall -Wextra $< -o $@
+
+# The game itself: Freedoom, free levels and monsters for Doom's engine. It's
+# big, so it's downloaded once and not kept in the repository.
+FREEDOOM := 0.13.0
+FREEDOOM_SUM := 3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59
+all: doom/data/freedoom1.wad
+doom/data/freedoom1.wad:
+	mkdir -p doom/data
+	curl -fL -o doom/data/freedoom.zip https://github.com/freedoom/freedoom/releases/download/v$(FREEDOOM)/freedoom-$(FREEDOOM).zip
+	echo "$(FREEDOOM_SUM)  doom/data/freedoom.zip" | sha256sum -c -
+	unzip -p doom/data/freedoom.zip freedoom-$(FREEDOOM)/COPYING.txt > doom/data/freedoom-licence.txt
+	unzip -p doom/data/freedoom.zip freedoom-$(FREEDOOM)/freedoom1.wad > $@
+	rm doom/data/freedoom.zip
 
 .PHONY: clean
 clean:

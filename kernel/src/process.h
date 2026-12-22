@@ -52,11 +52,16 @@ uint64_t process_more_memory(uint64_t bytes);
 // the desktop) asks for it to be launched next, then exits. The shell
 // runs the requested app, and afterwards can bring the first one back.
 
-#define LAUNCH_NAME_MAX 64
+#define LAUNCH_NAME_MAX     512
+#define LAUNCH_ARGUMENT_MAX 512
 
 // Ask for `name` to run once the current program ends. If `come_back`
 // is set, the current program is started again after that.
 void process_request_launch(const char *name, bool come_back);
+
+// Something for the next program to work on, like the path of a file to open.
+void process_set_argument(const char *text);
+const char *process_argument(void);   // what the running program was given
 
 // If a launch was requested, copy the details out (and clear the request).
 bool process_take_launch(char *name, bool *come_back);
