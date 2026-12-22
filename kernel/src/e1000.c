@@ -8,6 +8,7 @@
 // registers are reached through memory ("MMIO") rather than I/O ports.
 
 #include "e1000.h"
+#include "mmio.h"
 #include "pci.h"
 #include "pmm.h"
 #include "vmm.h"
@@ -83,11 +84,11 @@ static uint8_t mac[6];
 static bool ready = false;
 
 static void write_reg(uint32_t reg, uint32_t value) {
-    *(volatile uint32_t *)(registers + reg) = value;
+    mmio_write32(registers + reg, value);
 }
 
 static uint32_t read_reg(uint32_t reg) {
-    return *(volatile uint32_t *)(registers + reg);
+    return mmio_read32(registers + reg);
 }
 
 // Read one 16-bit word from the card's settings chip.
@@ -108,7 +109,7 @@ bool e1000_init(void) {
         return false;
     }
     pci_enable_io_and_dma(card);
-    uint64_t physical = pci_read32(card, 0x10) & ~0xFu;   // BAR0: its memory
+    uint64_t physical = pci_memory_base(card, 0);   // BAR0: its memory
     // Map its 128 KB of registers, a page at a time.
     for (uint64_t offset = 0; offset < 0x20000; offset += PAGE_SIZE) {
         volatile void *page = vmm_map_hardware(physical + offset);
@@ -184,7 +185,7 @@ const uint8_t *e1000_mac(void) {
 bool e1000_send(const void *frame, uint16_t length) {
     if (!ready || length > BUFFER_SIZE) return false;
     struct tx_descriptor *d = &tx_ring[tx_next];
-    if (!(d->status & 1)) {
+    if (!(*(volatile uint8_t *)&d->status & 1)) {
         return false;   // the card hasn't sent what was here before: ring full
     }
     memcpy(tx_buffers[tx_next], frame, length);
@@ -200,9 +201,10 @@ void e1000_poll(void (*receive)(const uint8_t *frame, uint16_t length)) {
     if (!ready) return;
     for (int handled = 0; handled < RX_COUNT; handled++) {
         struct rx_descriptor *d = &rx_ring[rx_next];
-        if (!(d->status & 1)) {
+        if (!(*(volatile uint8_t *)&d->status & 1)) {
             return;   // nothing more has arrived
         }
+        cpu_device_barrier();   // only look at the frame after seeing "done"
         if (d->errors == 0 && d->length > 0) {
             receive(rx_buffers[rx_next], d->length);
         }

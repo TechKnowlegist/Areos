@@ -1,6 +1,6 @@
 // thread.c - switching the CPU between main and the speech thread.
 //
-// How a switch works: when an interrupt arrives, interrupts.S saves every
+// How a switch works: when an interrupt arrives, the arch code saves every
 // register of whatever was running onto its stack (the "frame"). Normally
 // the same frame is restored afterwards. To switch, we remember that frame
 // and restore the *other* thread's saved frame instead, so the interrupt
@@ -11,7 +11,7 @@
 #include "timer.h"
 #include "heap.h"
 #include "cpu.h"
-#include "idt.h"
+#include "interrupts.h"
 
 #define SPEECH_STACK_SIZE (512 * 1024)
 
@@ -21,7 +21,7 @@
 
 struct context {
     struct interrupt_frame *frame;                 // saved registers while not running
-    uint8_t floating_point[512] __attribute__((aligned(16)));
+    uint8_t floating_point[CPU_FLOATING_POINT_SIZE] __attribute__((aligned(16)));
 };
 
 enum { MAIN = 0, SPEECH = 1 };
@@ -44,32 +44,26 @@ void thread_start_speech(void (*entry)(void), bool (*runnable)(void)) {
     }
     uint64_t top = ((uint64_t)stack + SPEECH_STACK_SIZE) & ~(uint64_t)15;
 
-    // A frame that "returns" into entry() with interrupts on, as if the
-    // speech thread had been interrupted just before its first instruction.
-    struct interrupt_frame *frame = (struct interrupt_frame *)(top - 8 - sizeof(struct interrupt_frame));
-    uint8_t *bytes = (uint8_t *)frame;
-    for (size_t i = 0; i < sizeof(*frame); i++) bytes[i] = 0;
-    uint16_t cs, ss;
-    asm volatile ("mov %%cs, %0" : "=r"(cs));
-    asm volatile ("mov %%ss, %0" : "=r"(ss));
-    frame->rip = (uint64_t)entry;
-    frame->cs = cs;
-    frame->rflags = 0x202;          // interrupts on
-    frame->rsp = top - 8;           // as if entry() had just been called
-    frame->ss = ss;
+    // A frame that "returns" into entry(), as if the speech thread had been
+    // interrupted just before its first instruction.
+    struct interrupt_frame *frame = frame_for_new_thread(top, entry);
 
     // Speech starts with clean floating point registers.
     uint64_t flags = cpu_interrupts_save();
     cpu_save_floating_point(contexts[MAIN].floating_point);
-    uint32_t mxcsr = 0x1F80;
-    asm volatile ("fninit; ldmxcsr %0" : : "m"(mxcsr));
-    cpu_save_floating_point(contexts[SPEECH].floating_point);
+    cpu_fresh_floating_point(contexts[SPEECH].floating_point);
     cpu_restore_floating_point(contexts[MAIN].floating_point);
 
     contexts[SPEECH].frame = frame;
     speech_runnable = runnable;
     speech_exists = true;
     cpu_interrupts_restore(flags);
+}
+
+void thread_wake_main(void) {
+    if (main_idle) {
+        main_woken = true;
+    }
 }
 
 static struct interrupt_frame *switch_to(int next, struct interrupt_frame *frame) {
@@ -85,8 +79,8 @@ struct interrupt_frame *thread_schedule(struct interrupt_frame *frame, int irq) 
     if (!speech_exists) {
         return frame;
     }
-    if (irq != IRQ_TIMER && main_idle) {
-        main_woken = true;   // a key, the mouse or the terminal: main may want to react
+    if (irq != IRQ_TIMER) {
+        thread_wake_main();   // a key, the mouse or the terminal: main may want to react
     }
     uint64_t now = timer_ms();
     uint64_t used = now - slice_started;
@@ -119,13 +113,13 @@ bool thread_in_speech(void) {
 
 void thread_idle(uint64_t wake_at_ms) {
     if (running != MAIN) {
-        asm volatile ("hlt");
+        cpu_rest();
         return;
     }
-    asm volatile ("cli");
+    interrupts_disable();
     main_wake_at = wake_at_ms;
     main_woken = false;
     main_idle = true;
-    asm volatile ("sti; hlt");   // sti waits one instruction, so no tick slips in between
+    cpu_enable_interrupts_and_rest();
     main_idle = false;
 }

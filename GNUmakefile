@@ -5,7 +5,15 @@
 .DELETE_ON_ERROR:
 
 # Target architecture to build for. Default to x86_64.
+#   make                 an AREOS for PCs
+#   make ARCH=aarch64    an AREOS for ARM (like Snapdragon laptops)
 ARCH := x86_64
+
+# Building for a different kind of processor than this computer's needs a
+# "cross compiler". On Ubuntu: sudo apt install gcc-aarch64-linux-gnu
+override THIS_COMPUTER := $(patsubst arm64,aarch64,$(shell uname -m))
+TOOLCHAIN_PREFIX := $(if $(filter $(ARCH),$(THIS_COMPUTER)),,$(ARCH)-linux-gnu-)
+override BUILD_FOR := ARCH=$(ARCH) TOOLCHAIN_PREFIX=$(TOOLCHAIN_PREFIX)
 
 # Default user QEMU flags. These are appended to the QEMU command calls.
 QEMUFLAGS := -m 2G -serial stdio -rtc base=localtime
@@ -165,16 +173,16 @@ kernel/.deps-obtained:
 # point maths; the kernel links it in.
 .PHONY: speech
 speech: kernel/.deps-obtained
-	$(MAKE) -C speech
+	$(MAKE) -C speech $(BUILD_FOR)
 
 .PHONY: kernel
 kernel: kernel/.deps-obtained speech
-	$(MAKE) -C kernel
+	$(MAKE) -C kernel $(BUILD_FOR)
 
 # The AREOS apps (.arx programs), built from the apps/ folder.
 .PHONY: apps
 apps:
-	$(MAKE) -C apps
+	$(MAKE) -C apps $(BUILD_FOR)
 
 $(IMAGE_NAME).iso: limine-binary/limine kernel apps
 	rm -rf iso_root
@@ -184,10 +192,10 @@ $(IMAGE_NAME).iso: limine-binary/limine kernel apps
 	cp limine.conf limine-binary/limine-uefi-cd.bin iso_root/boot/limine/
 	# Put the apps on the disc, and tell Limine to load each one for AREOS.
 	mkdir -p iso_root/apps
-	cp apps/bin/*.arx iso_root/apps/
+	cp apps/bin-$(ARCH)/*.arx iso_root/apps/
 	# Each boot menu entry needs its own list of apps, so add them after
 	# every "path:" line.
-	for app in $$(ls -r apps/bin/*.arx); do \
+	for app in $$(ls -r apps/bin-$(ARCH)/*.arx); do \
 		sed -i "/^    path: /a\\    module_path: boot():/apps/$$(basename $$app)" iso_root/boot/limine/limine.conf; \
 	done
 ifeq ($(ARCH),x86_64)

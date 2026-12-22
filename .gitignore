@@ -5,7 +5,7 @@
 /iso_root
 *.iso
 *.hdd
-/apps/bin
+/apps/bin-*
 /tools/bin
-/speech/obj
-/speech/bin
+/speech/obj-*
+/speech/bin-*

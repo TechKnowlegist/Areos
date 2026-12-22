@@ -73,9 +73,9 @@ void net_address_text(uint32_t a, char *out) {
 // program's request): they're switched on just while resting.
 static void wait_a_moment(void) {
     uint64_t flags = cpu_interrupts_save();
-    asm volatile ("sti");
+    interrupts_enable();
     thread_idle(timer_ms() + 2);
-    if (!(flags & (1 << 9))) asm volatile ("cli");
+    if (!cpu_interrupts_were_on(flags)) interrupts_disable();
 }
 
 // Packets are built in shared buffers, and the timer tick may send too

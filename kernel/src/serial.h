@@ -12,6 +12,10 @@
 
 void serial_init(void);
 
+// Called once memory works. On ARM the port is reached through memory, so
+// anything printed before this point is kept back and sent now.
+void serial_connect(void);
+
 // Send one character.
 void serial_putc(char c);
 

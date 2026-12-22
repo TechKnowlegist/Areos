@@ -31,4 +31,7 @@ uint64_t pmm_physical_address(const void *pointer);
 uint64_t pmm_total_bytes(void);
 uint64_t pmm_free_bytes(void);
 
+// The other way round: a pointer to memory at a physical address.
+void *pmm_pointer(uint64_t physical_address);
+
 #endif

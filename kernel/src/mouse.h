@@ -1,8 +1,8 @@
-// mouse.h - AREOS mouse driver (PS/2).
+// mouse.h - the mouse.
 //
-// The mouse doesn't say where it is, only how far it moved since last
-// time ("3 right, 1 up") and which buttons are held. Each report comes
-// in three bytes, delivered by hardware interrupt 12.
+// There are two kinds of report. An ordinary mouse only says how far it moved
+// since last time ("3 right, 1 up"). In an emulator AREOS can also be told
+// exactly where your pointer is, so its pointer sits right under yours.
 
 #ifndef AREOS_MOUSE_H
 #define AREOS_MOUSE_H
@@ -22,7 +22,8 @@ struct mouse_event {
     uint16_t x, y;     // (absolute only) position on the screen, in pixels
 };
 
-void mouse_init(void);
+// Called by the drivers: something happened.
+void mouse_add_event(struct mouse_event event);
 
 // If the mouse moved or a button changed, describe it in *out and return true.
 bool mouse_try_get_event(struct mouse_event *out);

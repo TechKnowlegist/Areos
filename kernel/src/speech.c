@@ -360,7 +360,7 @@ static bool got_sound(const short *samples, int count, void *user) {
         uint32_t room = sound_room();
         if (room < 256) {
             waiting_for_room = true;
-            asm volatile ("hlt");   // the sound card needs time to catch up
+            cpu_rest();   // the sound card needs time to catch up
             continue;
         }
         waiting_for_room = false;
@@ -392,7 +392,7 @@ static void speech_thread(void) {
     for (;;) {
         uint32_t which;
         if (!engine_ok || !queue_pop(piece, &which)) {
-            asm volatile ("hlt");   // nothing to say: rest
+            cpu_rest();   // nothing to say: rest
             continue;
         }
         speaking_generation = which;

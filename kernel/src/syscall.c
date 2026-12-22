@@ -6,7 +6,7 @@
 #include "net.h"
 #include "speech.h"
 #include "syscall.h"
-#include "idt.h"
+#include "interrupts.h"
 #include "process.h"
 #include "console.h"
 #include "input.h"
@@ -78,10 +78,10 @@ static uint64_t do_app_name(uint64_t index, uint64_t buffer, uint64_t size) {
 }
 
 void syscall_dispatch(struct interrupt_frame *frame) {
-    uint64_t number = frame->rax;
-    uint64_t arg1 = frame->rdi;
-    uint64_t arg2 = frame->rsi;
-    uint64_t arg3 = frame->rdx;
+    uint64_t number = frame_call_number(frame);
+    uint64_t arg1 = frame_call_detail(frame, 0);
+    uint64_t arg2 = frame_call_detail(frame, 1);
+    uint64_t arg3 = frame_call_detail(frame, 2);
     uint64_t result = SYSCALL_ERROR;
 
     switch (number) {
@@ -265,5 +265,5 @@ void syscall_dispatch(struct interrupt_frame *frame) {
         break;  // unknown request: answer with an error
     }
 
-    frame->rax = result;
+    frame_call_answer(frame, result);
 }

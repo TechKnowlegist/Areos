@@ -16,7 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-#include "idt.h"
+#include "interrupts.h"
 
 // Start the speech thread running `entry` on its own stack.
 // `runnable` is asked on every tick: does speech have work right now?
@@ -25,6 +25,9 @@ void thread_start_speech(void (*entry)(void), bool (*runnable)(void));
 // Called by interrupt_dispatch for each hardware interrupt: may switch
 // threads. Returns the saved registers to resume.
 struct interrupt_frame *thread_schedule(struct interrupt_frame *frame, int irq);
+
+// Something happened that main may want to react to: stop resting.
+void thread_wake_main(void);
 
 // The speech thread hit a CPU error: stop it for good, go back to main.
 struct interrupt_frame *thread_speech_crashed(void);

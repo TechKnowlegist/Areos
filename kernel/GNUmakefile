@@ -114,6 +114,7 @@ override CFLAGS += \
 override CPPFLAGS := \
     -nostdinc \
     -I src \
+    -I src/arch/$(ARCH) \
     -I limine-protocol/include \
     -isystem freestanding-c-hdrs/include \
     $(CPPFLAGS) \
@@ -417,7 +418,7 @@ all: bin-$(ARCH)/$(OUTPUT)
 
 # AREOS: the speech engine, built separately in ../speech (it needs
 # floating point maths, which the rest of the kernel turns off).
-override SPEECH_LIB := ../speech/bin/libspeech.a
+override SPEECH_LIB := ../speech/bin-$(ARCH)/libspeech.a
 
 # Link rules for the final executable.
 bin-$(ARCH)/$(OUTPUT): GNUmakefile linker-scripts/$(ARCH).lds $(OBJ) $(SPEECH_LIB)

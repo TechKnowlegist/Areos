@@ -1,8 +1,8 @@
 /* Tell the linker that we want an aarch64 ELF64 output file */
 OUTPUT_FORMAT(elf64-littleaarch64)
 
-/* We want the symbol kmain to be our entry point */
-ENTRY(kmain)
+/* arch_entry (src/arch/aarch64/entry.S) sets a few things up, then calls kmain */
+ENTRY(arch_entry)
 
 /* Define the program headers we want so the bootloader gives us the right */
 /* MMU permissions; this also allows us to exert more control over the linking */

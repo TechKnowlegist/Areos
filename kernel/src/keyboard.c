@@ -1,20 +1,14 @@
-// keyboard.c - AREOS keyboard driver (PS/2).
+// keyboard.c - turning key movements into letters.
 //
 // When you press or release a key, the keyboard sends a number called a
 // "scancode". It isn't a letter: it says WHICH physical key moved.
-// This file turns those numbers into key events, and key events into
+// The drivers in src/arch collect them; this file turns those numbers into key events, and key events into
 // letters.
 
 #include "speech.h"
 #include "thread.h"
 #include "timer.h"
 #include "keyboard.h"
-#include "io.h"
-#include "idt.h"
-
-#define KEYBOARD_DATA_PORT    0x60  // where scancodes arrive
-#define KEYBOARD_STATUS_PORT  0x64  // tells us if a scancode is waiting
-#define STATUS_OUTPUT_FULL    0x01  // bit set = there's a byte to read
 
 #define SCANCODE_RELEASED     0x80  // added to a scancode when a key is let go
 #define SCANCODE_EXTENDED     0xE0  // prefix for extra keys (arrows etc.)
@@ -113,10 +107,8 @@ static bool speech_key(uint8_t scancode) {
     return true;
 }
 
-// Runs every time a key goes down or up (hardware interrupt 1).
-static void on_keyboard_interrupt(struct interrupt_frame *frame) {
-    (void)frame;
-    uint8_t scancode = inb(KEYBOARD_DATA_PORT);
+// A key went down or up. Called by the keyboard drivers, with interrupts off.
+void keyboard_add_scancode(uint8_t scancode) {
     if (!speech_key(scancode)) {
         return;   // a speech shortcut: not passed on
     }
@@ -125,14 +117,6 @@ static void on_keyboard_interrupt(struct interrupt_frame *frame) {
         buffer[buffer_tail] = scancode;
         buffer_tail = next;
     }
-}
-
-void keyboard_init(void) {
-    // Throw away anything left over from before AREOS started.
-    while (inb(KEYBOARD_STATUS_PORT) & STATUS_OUTPUT_FULL) {
-        inb(KEYBOARD_DATA_PORT);
-    }
-    irq_set_handler(IRQ_KEYBOARD, on_keyboard_interrupt);
 }
 
 // A decoded key, plus where it came from (needed to work out its character).

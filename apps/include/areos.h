@@ -86,12 +86,21 @@
 #define AREOS_KEY_F1         0x90   // F1 to F12 are 0x90 to 0x9B
 
 static inline uint64_t areos_syscall3(uint64_t number, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
+#if defined(__aarch64__)
+    register uint64_t x8 asm ("x8") = number;
+    register uint64_t x0 asm ("x0") = arg1;
+    register uint64_t x1 asm ("x1") = arg2;
+    register uint64_t x2 asm ("x2") = arg3;
+    asm volatile ("svc #0xA5" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+    return x0;
+#else
     uint64_t result;
     asm volatile ("int $0x80"
                   : "=a"(result)
                   : "a"(number), "D"(arg1), "S"(arg2), "d"(arg3)
                   : "memory");
     return result;
+#endif
 }
 
 static inline uint64_t areos_syscall(uint64_t number, uint64_t arg1, uint64_t arg2) {

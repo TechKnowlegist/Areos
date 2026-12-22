@@ -1,17 +1,18 @@
 // syscall.h - system calls: the things a program can ask AREOS to do.
 //
-// A program can't touch hardware or kernel memory itself. Instead it
-// puts a request number in register rax (and details in rdi, rsi, rdx)
-// and runs the instruction `int 0x80`. AREOS does the job and puts the
-// answer back in rax.
+// A program can't touch hardware or kernel memory itself. Instead it puts a
+// request number and some details in registers and runs one special
+// instruction. AREOS does the job and hands back an answer.
+//
+//             number   details        answer   instruction
+//   x86-64    rax      rdi, rsi, rdx  rax      int 0x80
+//   ARM64     x8       x0, x1, x2     x0       svc 0xA5
 //
 // This list is the AREOS "API". The same numbers are in apps/include/areos.h,
 // which is what programs use. KEEP THE TWO IN SYNC.
 
 #ifndef AREOS_SYSCALL_H
 #define AREOS_SYSCALL_H
-
-#define SYSCALL_VECTOR       0x80
 
 #define SYS_EXIT             0   // exit(code)                 - end the program
 #define SYS_WRITE            1   // write(text, length)        - print text

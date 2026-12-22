@@ -174,6 +174,7 @@ void sound_tick(void) {
     while (((last_filled - current) & 31) < KEEP_AHEAD) {
         last_filled = (last_filled + 1) & 31;
         fill(buffers[last_filled]);
+        cpu_device_barrier();   // the sound must be in memory before we say so
         outb(bus + PO_LAST_VALID, (uint8_t)last_filled);
     }
     // If the card caught up and stopped, start it again.

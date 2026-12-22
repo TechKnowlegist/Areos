@@ -55,7 +55,8 @@ struct arx_header {
     uint64_t entry;
     uint64_t image_size;
     uint64_t memory_size;
-    uint8_t  reserved[16];
+    uint16_t machine;
+    uint8_t  reserved[14];
 } __attribute__((packed));
 
 #define ELF_SEGMENT_LOAD 1
@@ -87,8 +88,8 @@ int main(int argc, char **argv) {
 
     const struct elf_header *elf = (const struct elf_header *)file;
     if (size < (long)sizeof(*elf) || memcmp(elf->magic, "\x7F" "ELF", 4) != 0
-        || elf->class_ != 2 || elf->machine != 62) {
-        fail("input isn't a 64-bit x86 ELF program");
+        || elf->class_ != 2 || (elf->machine != 62 && elf->machine != 183)) {
+        fail("input isn't a 64-bit x86 or ARM ELF program");
     }
     const struct elf_segment *segments = (const struct elf_segment *)(file + elf->program_headers);
 
@@ -127,6 +128,7 @@ int main(int argc, char **argv) {
     header.entry = elf->entry;
     header.image_size = image_size;
     header.memory_size = memory_high - low;
+    header.machine = elf->machine;   // 62 = x86-64, 183 = ARM64
 
     FILE *out = fopen(argv[2], "wb");
     if (out == NULL) {

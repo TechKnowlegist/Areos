@@ -1,4 +1,4 @@
-// keyboard.h - AREOS keyboard driver (PS/2).
+// keyboard.h - the keyboard.
 //
 // Each key press triggers an interrupt: the keyboard taps AREOS on the
 // shoulder, AREOS stores the key in a buffer, and goes back to resting.
@@ -44,8 +44,9 @@ struct key_event {
     char character;    // what it types ('G', '!', ...) or 0 if nothing / key up
 };
 
-// Start listening for key presses.
-void keyboard_init(void);
+// Called by the keyboard drivers: a key moved. Scancodes are "set 1", the
+// numbering PC keyboards have used since the 1980s.
+void keyboard_add_scancode(uint8_t scancode);
 
 // If a key went down or up, describe it in *out and return true.
 bool keyboard_try_get_event(struct key_event *out);

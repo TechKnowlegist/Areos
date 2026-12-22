@@ -37,6 +37,20 @@ static char error_text[160];
 // varying), the clock, and the processor's random-number instruction when it
 // has one. They are all mixed through SHA-256.
 
+#if defined(__aarch64__)
+static uint64_t cycle_counter(void) {
+    uint64_t value;
+    __asm__ volatile ("isb; mrs %0, cntvct_el0" : "=r"(value));
+    return value;
+}
+
+// Only the kernel can ask whether an ARM processor has this instruction, so
+// for now AREOS relies on the other sources.
+static bool processor_random(uint64_t *out) {
+    (void)out;
+    return false;
+}
+#else
 static uint64_t cycle_counter(void) {
     uint32_t low, high;
     __asm__ volatile ("rdtsc" : "=a"(low), "=d"(high));
@@ -55,6 +69,7 @@ static bool processor_random(uint64_t *out) {
     }
     return false;
 }
+#endif
 
 static void make_seed(unsigned char seed[64]) {
     br_sha256_context hash;

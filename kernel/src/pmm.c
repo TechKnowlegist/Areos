@@ -153,3 +153,7 @@ uint64_t pmm_free_bytes(void) {
 uint64_t pmm_physical_address(const void *pointer) {
     return (uint64_t)pointer - hhdm;
 }
+
+void *pmm_pointer(uint64_t physical_address) {
+    return (void *)(physical_address + hhdm);
+}

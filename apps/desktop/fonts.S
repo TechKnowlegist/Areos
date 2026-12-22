@@ -48,4 +48,4 @@ f_sym_r_end:
 	.balign 16
 f_sym_b:	.incbin "desktop/fonts/DejaVuSans-Bold.ttf"
 f_sym_b_end:
-	.section .note.GNU-stack,"",@progbits
+	.section .note.GNU-stack,""

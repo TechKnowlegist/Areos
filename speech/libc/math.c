@@ -22,7 +22,11 @@ float fabsf(float x) { return (float)fabs(x); }
 
 double sqrt(double x) {
     double r;
+#if defined(__aarch64__)
+    __asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x));
+#else
     __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
+#endif
     return r;
 }
 float sqrtf(float x) { return (float)sqrt(x); }

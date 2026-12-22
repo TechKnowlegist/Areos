@@ -1,28 +1,9 @@
 // pci.c - finding devices on the PCI bus.
 //
-// PCI "configuration space" is reached through two I/O ports: write which
-// device and register you want to 0xCF8, then read or write 0xCFC.
+// How a device's settings are reached depends on the machine: see
+// pci_config.c in each src/arch folder.
 
 #include "pci.h"
-#include "io.h"
-
-#define CONFIG_ADDRESS 0xCF8
-#define CONFIG_DATA    0xCFC
-
-static uint32_t address_of(struct pci_device d, uint8_t offset) {
-    return (1u << 31) | ((uint32_t)d.bus << 16) | ((uint32_t)d.slot << 11)
-         | ((uint32_t)d.function << 8) | (offset & 0xFC);
-}
-
-uint32_t pci_read32(struct pci_device d, uint8_t offset) {
-    outl(CONFIG_ADDRESS, address_of(d, offset));
-    return inl(CONFIG_DATA);
-}
-
-void pci_write32(struct pci_device d, uint8_t offset, uint32_t value) {
-    outl(CONFIG_ADDRESS, address_of(d, offset));
-    outl(CONFIG_DATA, value);
-}
 
 bool pci_find(uint16_t vendor, uint16_t device, struct pci_device *out) {
     for (int bus = 0; bus < 256; bus++) {
@@ -44,6 +25,16 @@ bool pci_find(uint16_t vendor, uint16_t device, struct pci_device *out) {
     return false;
 }
 
+uint64_t pci_memory_base(struct pci_device d, int bar) {
+    uint8_t offset = (uint8_t)(0x10 + bar * 4);
+    uint32_t low = pci_read32(d, offset);
+    uint64_t address = low & ~0xFu;
+    if ((low & 0x6) == 0x4) {   // a 64-bit address: the next register is its top half
+        address |= (uint64_t)pci_read32(d, (uint8_t)(offset + 4)) << 32;
+    }
+    return address;
+}
+
 uint16_t pci_io_base(struct pci_device d, int bar) {
     uint32_t value = pci_read32(d, (uint8_t)(0x10 + bar * 4));
     return (uint16_t)(value & ~3u);   // bit 0 says "I/O ports"; the rest is the address
@@ -51,6 +42,6 @@ uint16_t pci_io_base(struct pci_device d, int bar) {
 
 void pci_enable_io_and_dma(struct pci_device d) {
     uint32_t command = pci_read32(d, 0x04);
-    command |= (1u << 0) | (1u << 2);   // I/O space on, bus mastering on
+    command |= (1u << 0) | (1u << 1) | (1u << 2);   // I/O on, memory on, bus mastering on
     pci_write32(d, 0x04, command);
 }

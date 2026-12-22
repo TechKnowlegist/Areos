@@ -4,7 +4,7 @@
 #include "process.h"
 #include "vmm.h"
 #include "pmm.h"
-#include "idt.h"
+#include "interrupts.h"
 #include "memory.h"
 #include "graphics.h"
 
@@ -15,7 +15,7 @@
 #define USER_HEAP_MAX      (1024ULL * 1024 * 1024) // 1 GB cap per program
 #define PROGRAM_MAX_SIZE   (512ULL * 1024 * 1024)  // biggest program image
 
-// Assembly helpers in usermode.S.
+// Assembly helpers in src/arch/*/usermode.S.
 uint64_t usermode_enter(uint64_t entry, uint64_t user_stack, uint64_t *saved_rsp);
 __attribute__((noreturn)) void usermode_return(uint64_t saved_rsp, uint64_t exit_code);
 
@@ -33,7 +33,6 @@ static struct {
 #define ELF_CLASS_64      2
 #define ELF_LITTLE_ENDIAN 1
 #define ELF_TYPE_EXEC     2
-#define ELF_MACHINE_X64   62
 #define ELF_SEGMENT_LOAD  1
 
 struct elf_header {
@@ -44,7 +43,7 @@ struct elf_header {
     uint8_t  os_abi;
     uint8_t  padding[8];
     uint16_t type;            // 2 = executable
-    uint16_t machine;         // 62 = x86-64
+    uint16_t machine;         // 62 = x86-64, 183 = ARM64
     uint32_t version2;
     uint64_t entry;           // where the program starts
     uint64_t program_headers; // offset of the segment list
@@ -89,7 +88,7 @@ static uint64_t load_elf(uint64_t space, const uint8_t *file, size_t size, enum 
     const struct elf_header *header = (const struct elf_header *)file;
     *error = RUN_BAD_FORMAT;
     if (header->class_ != ELF_CLASS_64 || header->endian != ELF_LITTLE_ENDIAN
-        || header->type != ELF_TYPE_EXEC || header->machine != ELF_MACHINE_X64
+        || header->type != ELF_TYPE_EXEC || header->machine != ARCH_ELF_MACHINE
         || header->program_header_size != sizeof(struct elf_segment)) {
         return 0;
     }
@@ -136,7 +135,8 @@ struct arx_header {
     uint64_t entry;           // where the program starts
     uint64_t image_size;      // bytes of program image in the file
     uint64_t memory_size;     // bytes in memory (extra is zeroed)
-    uint8_t  reserved[16];
+    uint16_t machine;         // which processor it's for (ELF's numbers; 0 means x86-64)
+    uint8_t  reserved[14];
 } __attribute__((packed));
 
 static bool is_native(const uint8_t *file, size_t size) {
@@ -155,7 +155,9 @@ static bool is_native(const uint8_t *file, size_t size) {
 static uint64_t load_native(uint64_t space, const uint8_t *file, size_t size, enum run_status *error) {
     const struct arx_header *header = (const struct arx_header *)file;
     *error = RUN_BAD_FORMAT;
-    if (header->version != ARX_VERSION || header->header_size < sizeof(struct arx_header)
+    uint16_t machine = header->machine == 0 ? 62 : header->machine;
+    if (header->version != ARX_VERSION || machine != ARCH_ELF_MACHINE
+        || header->header_size < sizeof(struct arx_header)
         || header->header_size + header->image_size > size
         || header->image_size > header->memory_size
         || header->memory_size > PROGRAM_MAX_SIZE
@@ -219,8 +221,7 @@ struct run_result process_run(const void *file, size_t size) {
     current.result = (struct run_result){ .status = RUN_FINISHED };
 
     vmm_switch_to(space);
-    // Start with the stack the way a C function expects right after "call".
-    usermode_enter(entry, USER_STACK_TOP - 8, &current.kernel_rsp);
+    usermode_enter(entry, USER_STACK_TOP - ARCH_STACK_START, &current.kernel_rsp);
     // We arrive back here when the program exits or crashes (via process_exit),
     // with interrupts off because that happened inside an interrupt.
     interrupts_enable();
@@ -239,10 +240,10 @@ void process_exit(uint64_t exit_code) {
 void process_crashed(struct interrupt_frame *frame) {
     current.result.status = RUN_CRASHED;
     current.result.crash_error = frame->vector;
-    current.result.crash_where = frame->rip;
+    current.result.crash_where = frame_where(frame);
     current.result.crash_address = 0;
-    if (frame->vector == 14) {  // page fault: the bad address is in CR2
-        asm volatile ("mov %%cr2, %0" : "=r"(current.result.crash_address));
+    if (frame->vector == ERROR_PAGE_FAULT) {
+        current.result.crash_address = frame_bad_address(frame);
     }
     process_exit((uint64_t)-1);
 }

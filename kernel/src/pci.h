@@ -23,6 +23,9 @@ void pci_write32(struct pci_device d, uint8_t offset, uint32_t value);
 // Where register block `bar` (0-5) lives, for devices reached through I/O ports.
 uint16_t pci_io_base(struct pci_device d, int bar);
 
+// Where register block `bar` lives, for devices reached through memory.
+uint64_t pci_memory_base(struct pci_device d, int bar);
+
 // Let the device read memory by itself ("bus mastering"), and answer on its ports.
 void pci_enable_io_and_dma(struct pci_device d);
 

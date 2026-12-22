@@ -12,15 +12,12 @@
 #include "heap.h"
 #include "vmm.h"
 #include "panic.h"
-#include "gdt.h"
 #include "files.h"
 #include "graphics.h"
-#include "mouse.h"
 #include "text.h"
-#include "idt.h"
-#include "pic.h"
+#include "interrupts.h"
 #include "timer.h"
-#include "keyboard.h"
+#include "platform.h"
 #include "serial.h"
 
 // Set the base revision to 6, this is recommended as this is the latest
@@ -81,15 +78,7 @@ static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARK
 
 // Halt and catch fire function.
 static void hcf(void) {
-    for (;;) {
-#if defined (__x86_64__)
-        asm ("hlt");
-#elif defined (__aarch64__) || defined (__riscv)
-        asm ("wfi");
-#elif defined (__loongarch64)
-        asm ("idle 0");
-#endif
-    }
+    cpu_halt_forever();
 }
 
 // The following will be our kernel's entry point.
@@ -120,6 +109,18 @@ void kmain(void) {
     console_init(framebuffer);
     graphics_init(framebuffer);
 
+    // Set up memory. The console already works, so if this fails the
+    // crash screen can show why.
+    if (memmap_request.response == NULL || hhdm_request.response == NULL) {
+        PANIC("The bootloader didn't tell us about memory");
+    }
+    pmm_init(memmap_request.response, hhdm_request.response->offset);
+    vmm_init(hhdm_request.response->offset);
+    serial_connect();
+    platform_screen_init(framebuffer);
+    console_init(framebuffer);    // again, in case the screen just changed size
+    graphics_init(framebuffer);
+
     console_set_color(COLOR_GREEN);
     console_print(STR_BOOT_TITLE "\n");
     console_set_color(COLOR_BLUE);
@@ -131,23 +132,15 @@ void kmain(void) {
     console_set_color(COLOR_DIM);
     console_print(STR_REAL_MACHINE "\n\n");
 
-    // Set up memory. The console already works, so if this fails the
-    // crash screen can show why.
-    if (memmap_request.response == NULL || hhdm_request.response == NULL) {
-        PANIC("The bootloader didn't tell us about memory");
-    }
-    pmm_init(memmap_request.response, hhdm_request.response->offset);
-    vmm_init(hhdm_request.response->offset);
+    // The rest of the memory system.
     heap_init();
     files_init(module_request.response);
 
-    // Set up interrupts: the CPU's error handling, the timer, the keyboard.
-    gdt_init();
-    idt_init();
-    pic_init();
+    // Set up interrupts: the CPU's error handling, the timer, the keyboard and mouse.
+    platform_init();
+    interrupts_init();
     timer_init();
-    keyboard_init();
-    mouse_init();
+    platform_input_init();
     interrupts_enable();
 
     console_set_color(COLOR_DIM);
