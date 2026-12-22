@@ -57,7 +57,17 @@ ifeq ($(ARCH),x86_64)
     override SGDISK_MBR_FLAGS := -m 1
 else
     ifeq ($(ARCH),aarch64)
-        override QEMU_CPU := cortex-a72
+        # On an ARM Linux computer with KVM, run on the real processor.
+        ifeq ($(ARCH)-$(shell test -w /dev/kvm && echo kvm),$(THIS_COMPUTER)-kvm)
+            override QEMU_CPU := host
+            override QEMU_VIRT := virt,gic-version=host -accel kvm
+        else
+            override QEMU_CPU := max
+            override QEMU_VIRT := virt,gic-version=3
+        endif
+        # AREOS uses the virtio keyboard and mouse; the USB keyboard is for
+        # the boot menu, which only knows that kind.
+        override QEMU_INPUT := -device virtio-keyboard-pci -device virtio-tablet-pci
         override LIMINE_EFI := BOOTAA64.EFI
     endif
     ifeq ($(ARCH),riscv64)
@@ -68,13 +78,15 @@ else
         override QEMU_CPU := la464
         override LIMINE_EFI := BOOTLOONGARCH64.EFI
     endif
+    override QEMU_VIRT ?= virt
+    override QEMU_INPUT ?= -device usb-tablet
     override QEMU_MACHINE_FLAGS := \
-        -M virt \
+        -M $(QEMU_VIRT) \
         -cpu $(QEMU_CPU) \
         -device ramfb \
         -device qemu-xhci \
         -device usb-kbd \
-        -device usb-tablet
+        $(QEMU_INPUT)
 endif
 override QEMU_UEFI_FLAGS := \
     -drive if=pflash,unit=0,format=raw,file=edk2-ovmf-bins/ovmf-code-$(ARCH).fd,readonly=on

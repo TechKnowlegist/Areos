@@ -1,5 +1,5 @@
-# Builds the AREOS disc image every time something is pushed, and publishes it
-# as the "latest" release so tools/windows/update-areos.ps1 can fetch it.
+# Builds the AREOS disc images (PC and ARM) every time something is pushed, and
+# publishes them as a release so tools/windows/update-areos.ps1 can fetch them.
 name: Build AREOS
 
 on:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-areos
+  group: build-areos-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,27 +23,36 @@ jobs:
       - name: Install the build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential nasm xorriso mtools gdisk curl
+          sudo apt-get install -y build-essential nasm xorriso mtools gdisk curl gcc-aarch64-linux-gnu
 
-      - name: Build
-        run: make
+      - name: Build for PCs
+        run: make -j4
+
+      - name: Build for ARM (Snapdragon laptops)
+        run: make -j4 ARCH=aarch64
 
       - name: Keep a copy with the run
         uses: actions/upload-artifact@v4
         with:
-          name: areos-x86_64.iso
-          path: areos-x86_64.iso
+          name: areos-discs
+          path: |
+            areos-x86_64.iso
+            areos-aarch64.iso
           retention-days: 14
 
-      - name: Publish as the latest release
+      # The main branch becomes the "latest" release. Anything else becomes
+      # "preview", so trying something out never replaces the good build.
+      - name: Publish as a release
         env:
           GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.ref_name == github.event.repository.default_branch }}
         run: |
           STAMP="$(date -u +'%Y-%m-%d %H:%M UTC')"
           SHORT="${GITHUB_SHA::7}"
           MESSAGE="$(git log -1 --pretty=%s)"
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest areos-x86_64.iso \
-            --title "AREOS latest (${SHORT}, ${STAMP})" \
+          if [ "$MAIN" = "true" ]; then NAME=latest; FLAGS=--latest; else NAME=preview; FLAGS=--prerelease; fi
+          gh release delete "$NAME" --cleanup-tag --yes || true
+          gh release create "$NAME" areos-x86_64.iso areos-aarch64.iso $FLAGS \
+            --title "AREOS ${NAME} (${SHORT}, ${STAMP})" \
             --notes "Built from ${SHORT}: ${MESSAGE}" \
             --target "${GITHUB_SHA}"
