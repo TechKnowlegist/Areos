@@ -82,6 +82,57 @@ if (-not (Test-Path $disk)) {
 }
 $diskArgs = @("-drive", "if=none,id=disk,format=raw,file=$disk", "-device", "virtio-blk-pci,drive=disk")
 
+# Which DLL files does a program need that aren't there? Reads the list of DLLs
+# inside the program, then inside each of those DLLs, and so on.
+function Find-MissingDlls([string]$program) {
+    $dir = Split-Path $program
+    $system = Join-Path $env:SystemRoot "System32"
+    $seen = @{}
+    $missing = @()
+    $todo = New-Object System.Collections.Queue
+    $todo.Enqueue($program)
+    while ($todo.Count -gt 0) {
+        $file = $todo.Dequeue()
+        try {
+            $b = [System.IO.File]::ReadAllBytes($file)
+            $pe = [BitConverter]::ToInt32($b, 0x3C)
+            $sections = [BitConverter]::ToUInt16($b, $pe + 6)
+            $table = $pe + 24 + [BitConverter]::ToUInt16($b, $pe + 20)
+            # Turn an address in memory into a place in the file.
+            $place = {
+                param([long]$address)
+                for ($i = 0; $i -lt $sections; $i++) {
+                    $t = $table + 40 * $i
+                    $start = [long][BitConverter]::ToUInt32($b, $t + 12)
+                    $size = [long][BitConverter]::ToUInt32($b, $t + 16)
+                    if ($address -ge $start -and $address -lt $start + $size) {
+                        return [long][BitConverter]::ToUInt32($b, $t + 20) + $address - $start
+                    }
+                }
+                return -1
+            }
+            $imports = [long][BitConverter]::ToUInt32($b, $pe + 24 + 120)
+            if ($imports -eq 0) { continue }
+            $at = & $place $imports
+            while ($at -ge 0) {
+                $nameAddress = [long][BitConverter]::ToUInt32($b, $at + 12)
+                if ($nameAddress -eq 0) { break }
+                $from = & $place $nameAddress
+                $end = [Array]::IndexOf($b, [byte]0, [int]$from)
+                $name = [System.Text.Encoding]::ASCII.GetString($b, $from, $end - $from)
+                $at += 20
+                if ($seen[$name.ToLower()]) { continue }
+                $seen[$name.ToLower()] = $true
+                if ($name -match "^(api|ext)-ms-") { continue }
+                $near = Join-Path $dir $name
+                if (Test-Path $near) { $todo.Enqueue($near) }
+                elseif (-not (Test-Path (Join-Path $system $name))) { $missing += "$name (needed by $(Split-Path $file -Leaf))" }
+            }
+        } catch { }
+    }
+    return $missing
+}
+
 # ---- ARM laptops: AREOS for ARM, running on the real processor ----
 if ($arm) {
     # There can be more than one QEMU on a computer. Look at all of them, and use
@@ -90,7 +141,7 @@ if ($arm) {
     $getQemu = @(
         "The best one comes from MSYS2. In a normal PowerShell, run these two:",
         "    winget install --id MSYS2.MSYS2 -e",
-        "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm mingw-w64-clang-aarch64-qemu'",
+        "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu'",
         "then run this again."
     )
     $places = @("C:\msys64\clangarm64\bin", "$env:ProgramFiles\qemu", "$env:LOCALAPPDATA\Programs\qemu", "${env:ProgramFiles(x86)}\qemu")
@@ -98,19 +149,37 @@ if ($arm) {
     if ($cmd) { $places += Split-Path $cmd.Source }
     $qemu = $null
     $fast = $false
+    $broken = $false
     foreach ($dir in ($places | Select-Object -Unique)) {
         $try = Join-Path $dir "qemu-system-aarch64.exe"
         if (-not (Test-Path $try)) { continue }
         $version = (& $try --version 2>&1 | Select-Object -First 1 | Out-String).Trim()
+        $code = $LASTEXITCODE
+        Write-Host "Found QEMU: $try"
+        if (-not $version) {
+            # -1073741515 is Windows for "a DLL file is missing".
+            Write-Host "    This one won't start (exit code $code), so it's being skipped."
+            if ($code -eq -1073741515) {
+                foreach ($dll in (Find-MissingDlls $try)) { Write-Host "    Missing: $dll" }
+            }
+            $broken = $broken -or ($dir -like "C:\msys64*")
+            continue
+        }
         $accels = (& $try -accel help 2>&1 | Out-String)
         $has = $accels -match "(?m)^\s*whpx\s*$"
-        if (-not $version) { $version = "didn't start (exit code $LASTEXITCODE)" }
-        Write-Host "Found QEMU: $try"
         Write-Host "    $version, real processor: $(if ($has) { 'yes' } else { 'no' })"
         if (-not $qemu -or ($has -and -not $fast)) { $qemu = $try; $fast = $has }
     }
+    if ($broken) {
+        $getQemu = @(
+            "MSYS2's QEMU needs its other parts updated too. Run this twice, because the first",
+            "time may only update MSYS2 itself:",
+            "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm'",
+            "then run this again."
+        )
+    }
     if (-not $qemu) {
-        Write-Host "QEMU for ARM isn't installed."
+        Write-Host "There's no working QEMU for ARM here."
         $getQemu | ForEach-Object { Write-Host $_ }
         exit 1
     }
