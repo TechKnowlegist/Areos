@@ -160,7 +160,11 @@ Every time after that:
 
 The script notices and uses the ARM version. For full speed it needs two things, once:
 
-1. The ARM build of QEMU: the newest `qemu-arm-setup` file from <https://qemu.weilnetz.de/aarch64/>.
+1. The ARM build of QEMU, from MSYS2. In a normal PowerShell:
+
+       winget install --id MSYS2.MSYS2 -e
+       C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm mingw-w64-clang-aarch64-qemu'
+
 2. Windows' Hypervisor Platform, from an **administrator** PowerShell, then restart:
 
         dism /online /enable-feature /featurename:HypervisorPlatform /all

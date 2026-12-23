@@ -84,32 +84,41 @@ $diskArgs = @("-drive", "if=none,id=disk,format=raw,file=$disk", "-device", "vir
 
 # ---- ARM laptops: AREOS for ARM, running on the real processor ----
 if ($arm) {
-    $qemu = $null
-    $places = @("$env:ProgramFiles\qemu", "$env:LOCALAPPDATA\Programs\qemu", "C:\msys64\clangarm64\bin", "${env:ProgramFiles(x86)}\qemu")
+    # There can be more than one QEMU on a computer. Look at all of them, and use
+    # the first one that can run AREOS on the real processor ("whpx").
+    $ErrorActionPreference = "Continue"
+    $getQemu = @(
+        "The best one comes from MSYS2. In a normal PowerShell, run these two:",
+        "    winget install --id MSYS2.MSYS2 -e",
+        "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Sy --noconfirm mingw-w64-clang-aarch64-qemu'",
+        "then run this again."
+    )
+    $places = @("C:\msys64\clangarm64\bin", "$env:ProgramFiles\qemu", "$env:LOCALAPPDATA\Programs\qemu", "${env:ProgramFiles(x86)}\qemu")
     $cmd = Get-Command qemu-system-aarch64.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $places = @(Split-Path $cmd.Source) + $places }
-    foreach ($dir in $places) {
+    if ($cmd) { $places += Split-Path $cmd.Source }
+    $qemu = $null
+    $fast = $false
+    foreach ($dir in ($places | Select-Object -Unique)) {
         $try = Join-Path $dir "qemu-system-aarch64.exe"
-        if (Test-Path $try) { $qemu = $try; break }
+        if (-not (Test-Path $try)) { continue }
+        $version = (& $try --version 2>&1 | Select-Object -First 1 | Out-String).Trim()
+        $accels = (& $try -accel help 2>&1 | Out-String)
+        $has = $accels -match "(?m)^\s*whpx\s*$"
+        if (-not $version) { $version = "didn't start (exit code $LASTEXITCODE)" }
+        Write-Host "Found QEMU: $try"
+        Write-Host "    $version, real processor: $(if ($has) { 'yes' } else { 'no' })"
+        if (-not $qemu -or ($has -and -not $fast)) { $qemu = $try; $fast = $has }
     }
     if (-not $qemu) {
-        Write-Host "QEMU for ARM isn't installed. Get the newest qemu-arm-setup file from:"
-        Write-Host "    https://qemu.weilnetz.de/aarch64/"
-        Write-Host "install it, then run this again."
+        Write-Host "QEMU for ARM isn't installed."
+        $getQemu | ForEach-Object { Write-Host $_ }
         exit 1
     }
-    $ErrorActionPreference = "Continue"
-
-    # Can this QEMU use the real processor? It needs to be the ARM build, and
-    # Windows needs its Hypervisor Platform feature on.
-    $fast = $false
-    if (-not $Slow) {
-        $fast = ((& $qemu -accel help 2>&1 | Out-String) -match "whpx")
-        if (-not $fast) {
-            Write-Host "This QEMU can't use your real processor, so AREOS will be slower."
-            Write-Host "For full speed, install the newest qemu-arm-setup file from https://qemu.weilnetz.de/aarch64/"
-        }
+    if (-not $fast) {
+        Write-Host "No QEMU here can use your real processor, so AREOS will be slow, or may not start."
+        $getQemu | ForEach-Object { Write-Host $_ }
     }
+    if ($Slow) { $fast = $false }
 
     $common = @("-m", "2G", "-bios", "edk2-aarch64-code.fd", "-cdrom", $Iso,
                 "-device", "ramfb",
@@ -136,14 +145,23 @@ if ($arm) {
         # If it gave up straight away, use the slower way instead.
         if ($LASTEXITCODE -eq 0 -or ((Get-Date) - $started).TotalSeconds -gt 15) { exit }
         Write-Host ""
-        Write-Host "That didn't work. If Windows Hypervisor Platform is off, turn it on once from an"
+        Write-Host "QEMU stopped straight away (exit code $LASTEXITCODE)."
+        Write-Host "If Windows Hypervisor Platform is off, turn it on once from an"
         Write-Host "administrator PowerShell, then restart the laptop:"
         Write-Host "    dism /online /enable-feature /featurename:HypervisorPlatform /all"
         Write-Host "Starting the slower way for now..."
     } else {
         Write-Host "Starting AREOS..."
     }
+    $started = Get-Date
     & $qemu -M "virt,gic-version=3" -accel tcg -cpu max @common
+    $code = $LASTEXITCODE
+    $seconds = [int]((Get-Date) - $started).TotalSeconds
+    if ($code -ne 0) {
+        Write-Host ""
+        Write-Host "QEMU crashed after $seconds seconds (exit code $code). That's QEMU's fault, not yours."
+        if (-not $fast) { $getQemu | ForEach-Object { Write-Host $_ } }
+    }
     exit
 }
 
