@@ -322,6 +322,7 @@ static bool parse_family(struct vp *v, uint8_t *family) {
         name[n] = '\0';
         any = true;
         for (int i = 0; mono[i]; i++) if (strcmp(name, mono[i]) == 0) { *family = WF_MONO; return true; }
+        if (strcmp(name, "inter") == 0 || strcmp(name, "system-ui") == 0) { *family = WF_DESKTOP; return true; }
         for (int i = 0; serif[i]; i++) if (strcmp(name, serif[i]) == 0) { *family = WF_SERIF; return true; }
         for (int i = 0; sans[i]; i++) if (strcmp(name, sans[i]) == 0) { *family = WF_SANS; return true; }
         if (strstr_hack(name, "mono") || strstr_hack(name, "code") || strstr_hack(name, "courier")) { *family = WF_MONO; return true; }

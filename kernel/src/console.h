@@ -29,6 +29,9 @@ void console_init(struct limine_framebuffer *fb);
 // Fill the whole screen with the background color and go back to the top.
 void console_clear(void);
 
+// The same, but without clearing the terminal too.
+void console_start_over(void);
+
 // Change the color used for the text printed after this.
 void console_set_color(uint32_t color);
 

@@ -75,6 +75,7 @@ static const char *source = NULL;
 static int source_length = 0;
 static bool source_plain = false;
 static int laid_out_width = 0;
+static bool laid_out_light = false;
 
 // Find in page, and reading aloud.
 static bool find_active = false;
@@ -140,8 +141,15 @@ static void set_status(const char *text) {
 
 // ---- Built-in pages ----
 
+// AREOS's own pages use the desktop's font, and lines that aren't too long to read.
+#define PAGE_STYLE "<style>body{font-family:Inter;font-size:15px;line-height:1.6;max-width:760px;margin:20px auto;padding:0 28px}" \
+    "h1{font-size:30px;margin:18px 0 10px}h2{font-size:20px;margin:26px 0 8px}li{margin:4px 0}" \
+    "input{font-family:Inter;font-size:14px;padding:6px 10px}" \
+    "@media (prefers-color-scheme:dark){html,body{background:#10171e;color:#e8eef2}a{color:#7cc4ff}" \
+    "input{background:#1b2631;color:#e8eef2;border:1px solid #3a4956}}</style>"
+
 static const char *home_html =
-    "<title>AREOS Browser</title>"
+    "<title>AREOS Browser</title>" PAGE_STYLE
     "<h1>AREOS Browser</h1>"
     "<p>Type an address in the bar above, or search the web with FrogFind.</p>"
     "<form action=\"http://frogfind.com/\" method=\"get\">"
@@ -172,7 +180,7 @@ static void show_message(const char *title, const char *message, const char *url
     static char html[2048];
     text_copy(html, "<title>", sizeof(html));
     text_append(html, title, sizeof(html));
-    text_append(html, "</title><h1>", sizeof(html));
+    text_append(html, "</title>" PAGE_STYLE "<h1>", sizeof(html));
     text_append(html, title, sizeof(html));
     text_append(html, "</h1><p>", sizeof(html));
     text_append(html, message, sizeof(html));
@@ -385,6 +393,7 @@ static void rich_layout(void) {
     web_page_layout(wp, content_w, PAGE_H, !light_mode);
     web_doc_fill(&page, wp);
     laid_out_width = content_w;
+    laid_out_light = light_mode;
     rich = true;
 }
 
@@ -931,7 +940,7 @@ static void tick(void) {
     if (reading && now_ms >= reading_next_ms) read_next_line();
     js_tick();
     // The window was resized (maximized, snapped...): lay the page out again.
-    if (page_ready_memory && (source != NULL || rich) && !loading() && laid_out_width != (rich ? content_w : PAGE_W)) relayout();
+    if (page_ready_memory && (source != NULL || rich) && !loading() && (laid_out_width != (rich ? content_w : PAGE_W) || (rich && laid_out_light != light_mode))) relayout();
     if (style_wait_until && now_ms >= style_wait_until) end_style_wait();
     if (relayout_at && now_ms >= relayout_at && !style_wait_until) {
         relayout_at = 0;
@@ -1053,7 +1062,7 @@ static void html_add_escaped(char *out, const char *text, int max) {
 
 static void show_console(void) {
     static char html[24000];
-    text_copy(html, "<title>Page console</title><h1>Page console</h1><p>What the last page's scripts wrote, "
+    text_copy(html, "<title>Page console</title>" PAGE_STYLE "<h1>Page console</h1><p>What the last page's scripts wrote, "
                     "including errors. Newest last.</p><pre>", sizeof(html));
     const char *c = jsh_console();
     int n = text_length(c);
@@ -1065,7 +1074,7 @@ static void show_console(void) {
 
 static void show_bookmarks(void) {
     static char html[BOOKMARK_MAX * (URL_MAX + 160) + 1024];
-    text_copy(html, "<title>Bookmarks</title><h1>Bookmarks</h1>", sizeof(html));
+    text_copy(html, "<title>Bookmarks</title>" PAGE_STYLE "<h1>Bookmarks</h1>", sizeof(html));
     if (bookmark_count == 0) {
         text_append(html, "<p>You haven't saved any bookmarks yet. On a page, press B to bookmark it.</p>", sizeof(html));
     } else {
@@ -1087,7 +1096,7 @@ static void show_bookmarks(void) {
 
 static void show_history(void) {
     static char html[16 * (URL_MAX + 100) + 1024];
-    text_copy(html, "<title>History</title><h1>History</h1>", sizeof(html));
+    text_copy(html, "<title>History</title>" PAGE_STYLE "<h1>History</h1>", sizeof(html));
     if (history_count == 0) {
         text_append(html, "<p>Nothing yet. Pages you leave appear here, most recent first.</p>", sizeof(html));
     } else {
@@ -1416,8 +1425,8 @@ static void draw_page(struct gui_canvas *c, bool page_has_focus) {
             if (box->style & STYLE_BUTTON) {
                 gui_rounded(&view, x - 2, y - 4, box->w + 4, box->h + 8, 6, focused ? theme->selected : theme->hover);
             }
-            if (box->style & STYLE_BOLD) gui_text_bold(&view, x, y, word, color, box->scale);
-            else gui_text(&view, x, y, word, color, box->scale);
+            if (box->style & STYLE_BOLD) text_mono(&view, x, y, word, color, box->scale, true);
+            else text_mono(&view, x, y, word, color, box->scale, false);
             if (box->style & STYLE_LINK) gui_fill(&view, x, y + 16 * box->scale, box->w, 1, color);
             if (focused) gui_frame(&view, x - 3, y - 3, box->w + 6, box->h + 6, 2, theme->accent);
         }
@@ -1433,7 +1442,7 @@ static void draw_page(struct gui_canvas *c, bool page_has_focus) {
     if (status_text[0]) {
         int w = gui_text_width(status_text, 1) + 24;
         gui_rounded(&view, 12, PAGE_H - 40, w, 30, 8, theme->panel);
-        gui_frame(&view, 12, PAGE_H - 40, w, 30, 1, theme->accent2);
+        gui_outline(&view, 12, PAGE_H - 40, w, 30, 8, 1, theme->panel_border);
         gui_text(&view, 24, PAGE_H - 33, status_text, theme->text, 1);
     }
     if (find_active) {
@@ -1441,7 +1450,7 @@ static void draw_page(struct gui_canvas *c, bool page_has_focus) {
         text_append(bar, find_text, sizeof(bar));
         int w = 360;
         gui_rounded(&view, 12, 8, w, 34, 8, theme->panel);
-        gui_frame(&view, 12, 8, w, 34, 2, theme->accent);
+        gui_outline(&view, 12, 8, w, 34, 8, 2, theme->accent);
         gui_text(&view, 24, 16, bar, theme->text, 1);
         gui_fill(&view, 25 + gui_text_width(bar, 1), 15, 2, 18, theme->accent);
     } else if (reading) {
@@ -1458,20 +1467,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         bool focused = i == focus, hovered = i == hovered_window_item;
         if (i == PAGE) continue;
         if (it->role == GUI_ROLE_TEXT_FIELD) {
-            gui_rounded(c, it->x, it->y, it->w, it->h, 18, theme->background);
-            gui_frame(c, it->x + 8, it->y, it->w - 16, 1, 1, focused ? theme->accent : theme->panel_border);
-            gui_frame(c, it->x + 8, it->y + it->h - 1, it->w - 16, 1, 1, focused ? theme->accent : theme->panel_border);
-            const char *shown = address[0] ? address : "Type an address or search";
-            // Show the end of a long address.
-            int max_chars = (it->w - 32) / 8;
-            int length = text_length(shown);
-            if (address[0] && length > max_chars) shown += length - max_chars;
-            else if (length > max_chars) { static char cut[64]; text_copy(cut, shown, max_chars > 0 && max_chars < 63 ? max_chars : 63); shown = cut; }
-            gui_text(c, it->x + 16, it->y + 10, shown, address[0] ? theme->text : theme->text_dim, 1);
-            if (focused) {
-                if (address_fresh && address[0]) gui_frame(c, it->x + 2, it->y + 2, it->w - 4, it->h - 4, 2, theme->accent);
-                else gui_fill(c, it->x + 17 + gui_text_width(shown, 1), it->y + 9, 2, 18, theme->accent);
-            }
+            draw_text_field(c, it->x, it->y, it->w, it->h, address, "Type an address or search", focused, focused && address_fresh && address[0] != '\0');
         } else {
             draw_window_item(c, it, focused, hovered);
         }
@@ -1890,7 +1886,13 @@ int jsp_width(void) { return rich ? content_w : PAGE_W; }
 int jsp_height(void) { return PAGE_H; }
 int jsp_theme(void) { return light_mode ? 1 : 0; }
 
+static void wheel(int rows) {
+    scroll_y += rows * 28;
+    if (scroll_y > page.height - PAGE_H) scroll_y = page.height - PAGE_H;
+    if (scroll_y < 0) scroll_y = 0;
+}
+
 const struct window_app app_browser = {
     .title = "Browser", .icon = ICON_BROWSER, .width = START_W, .height = START_H, .resizable = true,
-    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .tick = tick,
+    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .tick = tick, .scroll = wheel,
 };

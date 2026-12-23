@@ -186,7 +186,9 @@ static bool holding(void) { return held_id >= 0 && ramfs_valid(held_id) && ramfs
 static int build(struct gui_item *items, int max) {
     (void)max;
     refresh();
-    keep_visible();
+    int most = count - visible_rows();
+    if (scroll > most) scroll = most;
+    if (scroll < 0) scroll = 0;
     int n = 0;
     int list_w = content_w - 32;
     // path for the screen reader
@@ -290,8 +292,8 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         } else text_copy(room, "No disk: kept in memory", sizeof(room));
         gui_text(c, LIST_X + list_w - gui_text_width(room, 1), 14, room, theme->text_dim, 1);
     } else {
-        gui_rounded(c, LIST_X, 6, list_w, 32, 8, theme->background);
-        gui_frame(c, LIST_X, 6, list_w, 32, 2, theme->accent);
+        gui_rounded(c, LIST_X, 6, list_w, 32, 7, theme->background);
+        gui_outline(c, LIST_X, 6, list_w, 32, 7, 2, theme->accent);
         char line[96];
         text_copy(line, field_name, sizeof(line));
         text_append(line, ": ", sizeof(line));
@@ -300,8 +302,8 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         int cx = LIST_X + 10 + gui_text_width(line, 1);
         gui_fill(c, cx + 1, 12, 2, 16, theme->accent);
     }
-    gui_rounded(c, LIST_X, LIST_Y, list_w, lh, 8, theme->background);
-    if (mode == M_BROWSE && focus == LIST) gui_frame(c, LIST_X, LIST_Y, list_w, lh, 2, theme->accent);
+    draw_card(c, LIST_X, LIST_Y, list_w, lh);
+    if (mode == M_BROWSE && focus == LIST) draw_focus_ring(c, LIST_X, LIST_Y, list_w, lh, 9);
     int rows = visible_rows();
     if (count == 0) gui_text(c, LIST_X + 14, LIST_Y + 14, "This folder is empty.", theme->text_dim, 1);
     for (int r = 0; r < rows && scroll + r < count; r++) {
@@ -314,12 +316,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         else draw_doc_icon(c, LIST_X + 12, y + 3);
         bool cut = held_cut && holding() && id == held_id;
         // Leave room for the date and size columns; long names end in "...".
-        char shown[RAMFS_NAME_MAX];
-        text_copy(shown, ramfs_name(id), sizeof(shown));
-        int fits = (list_w - 42 - 260) / 8;
-        if (fits < 8) fits = 8;
-        if (text_length(shown) > fits && fits < (int)sizeof(shown)) { shown[fits - 3] = shown[fits - 2] = shown[fits - 1] = '.'; shown[fits] = '\0'; }
-        gui_text(c, LIST_X + 42, y + 5, shown, cut ? theme->text_dim : theme->text, 1);
+        text_fitted(c, LIST_X + 42, y + 5, list_w - 42 - 260, ramfs_name(id), cut ? theme->text_dim : theme->text, 1);
         char detail[40];
         detail[0] = '\0';
         append_date(detail, id, sizeof(detail));
@@ -637,7 +634,36 @@ static void opened(void) {
     say_folder();
 }
 
+static void wheel(int rows) {
+    scroll += rows;       // build() keeps it in range
+}
+
+static int menu(struct menu_entry *list, int x, int y) {
+    if (mode != M_BROWSE) return 0;
+    refresh();
+    int n = 0;
+    bool on_row = count > 0;
+    if (y >= 0) {          // the mouse: choose the row it's on
+        int row = (y - LIST_Y - 4) / ROW_H + scroll;
+        on_row = x >= LIST_X && x < content_w - LIST_X && y >= LIST_Y + 4 && y < LIST_Y + list_h() && row < count;
+        if (on_row) select_index(row, true);
+    }
+    if (on_row) {
+        list[n++] = (struct menu_entry){ "Open", ACTION(A_CONTENT, B_OPEN), false };
+        list[n++] = (struct menu_entry){ "Copy", ACTION(A_CONTENT, B_COPY), false };
+        list[n++] = (struct menu_entry){ "Cut", ACTION(A_CONTENT, B_CUT), false };
+    }
+    list[n++] = (struct menu_entry){ "Paste", ACTION(A_CONTENT, B_PASTE), !holding() };
+    if (on_row) {
+        list[n++] = (struct menu_entry){ "Rename", ACTION(A_CONTENT, B_RENAME), false };
+        list[n++] = (struct menu_entry){ "Delete", ACTION(A_CONTENT, B_DELETE), false };
+    }
+    list[n++] = (struct menu_entry){ "New folder", ACTION(A_CONTENT, B_NEW_FOLDER), false };
+    list[n++] = (struct menu_entry){ "New document", ACTION(A_CONTENT, B_NEW_DOC), false };
+    return n;
+}
+
 const struct window_app app_files = {
     .title = "Files", .icon = ICON_FILES, .width = 920, .height = 520, .resizable = true,
-    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened,
+    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .scroll = wheel, .menu = menu,
 };

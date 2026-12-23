@@ -29,7 +29,7 @@
 extern const struct { const unsigned char *data; unsigned long size; } wfont_data_table[];
 
 enum { F_SANS_R, F_SANS_B, F_SANS_I, F_SANS_BI, F_SERIF_R, F_SERIF_B, F_SERIF_I, F_MONO_R, F_MONO_B,
-       F_SYM_R, F_SYM_B, F_COUNT };
+       F_SYM_R, F_SYM_B, F_UI_R, F_UI_B, F_COUNT };
 
 static stbtt_fontinfo infos[F_COUNT];
 static bool loaded[F_COUNT], failed[F_COUNT];
@@ -55,6 +55,7 @@ static bool load(int f) {
 int wfont_pick(int family, bool bold, bool italic) {
     switch (family) {
     case WF_SERIF: return bold ? F_SERIF_B : (italic ? F_SERIF_I : F_SERIF_R);
+    case WF_DESKTOP: return bold ? F_UI_B : F_UI_R;
     case WF_MONO: return bold ? F_MONO_B : F_MONO_R;
     default: return bold ? (italic ? F_SANS_BI : F_SANS_B) : (italic ? F_SANS_I : F_SANS_R);
     }
@@ -87,7 +88,7 @@ static const struct resolved *resolve(int font, uint32_t cp) {
     int g = stbtt_FindGlyphIndex(&infos[font], (int)look);
     int use = font;
     if (g == 0) {
-        int sym = (font == F_SANS_B || font == F_SANS_BI || font == F_SERIF_B || font == F_MONO_B) ? F_SYM_B : F_SYM_R;
+        int sym = (font == F_SANS_B || font == F_SANS_BI || font == F_SERIF_B || font == F_MONO_B || font == F_UI_B) ? F_SYM_B : F_SYM_R;
         if (load(sym)) {
             int g2 = stbtt_FindGlyphIndex(&infos[sym], (int)look);
             if (g2) { g = g2; use = sym; }
@@ -144,7 +145,9 @@ static struct gentry *gtable;
 static int gcount;
 static struct w_arena garena;
 
-const struct wglyph *wfont_glyph(int font, int px, uint32_t cp) {
+const struct wglyph *wfont_glyph(int font, int px, uint32_t cp) { return wfont_glyph_shifted(font, px, cp, 0); }
+
+const struct wglyph *wfont_glyph_shifted(int font, int px, uint32_t cp, int quarters) {
     if (px < 1) px = 1;
     if (px > 400) px = 400;
     const struct resolved *r = resolve(font, cp);
@@ -154,7 +157,7 @@ const struct wglyph *wfont_glyph(int font, int px, uint32_t cp) {
         gtable = calloc(GSLOTS, sizeof(struct gentry));
         if (!gtable) return NULL;
     }
-    uint32_t ka = (uint32_t)r->glyph | ((uint32_t)use << 24), kb = (uint32_t)px;
+    uint32_t ka = (uint32_t)r->glyph | ((uint32_t)use << 24), kb = (uint32_t)px | (uint32_t)quarters << 16;
     unsigned h = (ka * 2654435761u ^ kb * 40503u) % GSLOTS;
     for (int probe = 0; probe < 32; probe++) {
         struct gentry *e = &gtable[(h + probe) % GSLOTS];
@@ -172,7 +175,8 @@ const struct wglyph *wfont_glyph(int font, int px, uint32_t cp) {
     struct gentry *e = &gtable[h];
     float scale = stbtt_ScaleForMappingEmToPixels(&infos[use], (float)px);
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBox(&infos[use], r->glyph, scale, scale, &x0, &y0, &x1, &y1);
+    float shift = (float)quarters * 0.25f;
+    stbtt_GetGlyphBitmapBoxSubpixel(&infos[use], r->glyph, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
     int w = x1 - x0, hh = y1 - y0;
     e->used = true;
     e->key_a = ka; e->key_b = kb;
@@ -181,7 +185,7 @@ const struct wglyph *wfont_glyph(int font, int px, uint32_t cp) {
     if (w > 0 && hh > 0) {
         uint8_t *bits = w_alloc(&garena, (size_t)w * hh);
         if (bits) {
-            stbtt_MakeGlyphBitmap(&infos[use], bits, w, hh, w, scale, scale, r->glyph);
+            stbtt_MakeGlyphBitmapSubpixel(&infos[use], bits, w, hh, w, scale, scale, shift, 0, r->glyph);
             e->g.alpha = bits;
         }
     }

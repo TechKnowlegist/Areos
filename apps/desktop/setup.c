@@ -3,10 +3,10 @@
 
 #include "desktop.h"
 
-enum page { WELCOME, NAME, LANGUAGE, APPEARANCE, ACCESSIBILITY, INSTALL, DONE, PAGE_COUNT };
+enum page { WELCOME, NAME, PASSWORD, LANGUAGE, APPEARANCE, ACCESSIBILITY, INSTALL, DONE, PAGE_COUNT };
 
 enum { ACT_NEXT = 1, ACT_BACK, ACT_NAME, ACT_ENGLISH, ACT_SPANISH, ACT_DARK, ACT_LIGHT,
-       ACT_DETAILED, ACT_BRIEF, ACT_FINISH, ACT_TEST, ACT_INSTALL };
+       ACT_DETAILED, ACT_BRIEF, ACT_FINISH, ACT_TEST, ACT_INSTALL, ACT_PASSWORD };
 
 static bool active = false;
 static enum page page = WELCOME;
@@ -53,6 +53,10 @@ static void build(void) {
         add("Your name", GUI_ROLE_TEXT_FIELD, ACT_NAME, card_x() + 48, card_y() + 310, CARD_W - 96, 60)->value = user_name;
         add_back_next("Next", ACT_NEXT, true);
         break;
+    case PASSWORD:
+        add(lock_has_password() ? "Change or remove it" : "Set a password", GUI_ROLE_BUTTON, ACT_PASSWORD, card_x() + 48, card_y() + 330, 320, BUTTON_H);
+        add_back_next(lock_has_password() ? "Next" : "Skip", ACT_NEXT, true);
+        break;
     case LANGUAGE:
         add_choice("English", ACT_ENGLISH, true, 0);
         add_choice("Spanish (coming soon)", ACT_SPANISH, false, 1);
@@ -88,6 +92,7 @@ static const char *title(void) {
     switch (page) {
     case WELCOME:       return "Welcome to AREOS";
     case NAME:          return "What should we call you?";
+    case PASSWORD:      return lock_has_password() ? "Your password is set" : "Want a password?";
     case LANGUAGE:      return "Choose your language";
     case APPEARANCE:    return "Pick a look";
     case ACCESSIBILITY: return "How much should AREOS describe?";
@@ -103,6 +108,9 @@ static const char *body(void) {
                "Everything here is also described in text, for screen readers.";
     case NAME:
         return "This is just for greetings. Type your name, or leave it blank.";
+    case PASSWORD:
+        return lock_has_password() ? "AREOS asks for it on the lock screen. You can change or remove it anytime in Settings."
+             : "It's up to you. With one, AREOS asks for it on the lock screen, so nobody else can get to your desktop. You can also set one later in Settings.";
     case LANGUAGE:
         return "More languages are on the way.";
     case APPEARANCE:
@@ -162,6 +170,14 @@ void setup_begin(void) {
     go_to(WELCOME);
 }
 
+// Back from choosing a password: on to Next.
+static void password_done(void) {
+    build();
+    focus = count - 1;
+    request_redraw();
+    setup_announce();
+}
+
 static bool quiet = false;   // the page is about to change: don't describe the old choice
 
 static void choose(int index) {
@@ -177,6 +193,7 @@ static void choose(int index) {
     switch (it->action) {
     case ACT_NEXT: case ACT_NAME: go_to((enum page)(page + 1)); return;
     case ACT_BACK: go_to((enum page)(page - 1)); return;
+    case ACT_PASSWORD: lock_change_password(password_done); return;
     case ACT_DARK: apply_theme(false); break;
     case ACT_LIGHT: apply_theme(true); break;
     case ACT_DETAILED: apply_detailed(true); break;
@@ -301,8 +318,9 @@ void setup_draw(void) {
     build();
     wallpaper_draw(&screen);
     int x = card_x(), y = card_y();
-    gui_shadow(&screen, x, y, CARD_W, CARD_H, 18);
-    gui_rounded_alpha(&screen, x, y, CARD_W, CARD_H, 16, theme->panel, 240);
+    gui_shadow(&screen, x, y, CARD_W, CARD_H, 34);
+    glass_draw(&screen, x, y, CARD_W, CARD_H, 16, 255);
+    gui_outline(&screen, x, y, CARD_W, CARD_H, 16, 1, theme->panel_border);
 
     // "Step 3 of 6" and a progress bar.
     char step[16] = "Step ";
@@ -312,7 +330,7 @@ void setup_draw(void) {
     gui_text(&screen, x + 48, y + 38, step, theme->text_dim, 2);
     int bar_x = x + 48 + gui_text_width(step, 2) + 32, bar_w = CARD_W - 96 - gui_text_width(step, 2) - 32;
     gui_rounded(&screen, bar_x, y + 48, bar_w, 8, 4, theme->panel_border);
-    gui_rounded(&screen, bar_x, y + 48, bar_w * ((int)page + 1) / PAGE_COUNT, 8, 4, theme->accent);
+    gui_rounded(&screen, bar_x, y + 48, bar_w * glide(0x5E70u, ((int)page + 1) * 255 / PAGE_COUNT) / 255, 8, 4, theme->accent);
 
     if (page == WELCOME) icon_draw(&screen, ICON_LOGO, x + CARD_W - 48 - 120, y + 90, 120);
     gui_text_bold(&screen, x + 48, y + 96, title(), theme->accent, 3);
@@ -339,26 +357,28 @@ void setup_draw(void) {
         bool f = i == focus, h = i == hovered;
         if (it->role == GUI_ROLE_TEXT_FIELD) {
             gui_rounded(&screen, it->x, it->y, it->w, it->h, 10, theme->background);
-            gui_frame(&screen, it->x, it->y, it->w, it->h, f ? 3 : 1, f ? theme->accent : theme->panel_border);
+            gui_outline(&screen, it->x, it->y, it->w, it->h, 10, f ? 2 : 1, f ? theme->accent : theme->panel_border);
             int ty = it->y + (it->h - 32) / 2;
             if (user_name[0] == '\0' && !f) gui_text(&screen, it->x + 20, ty, "Your name", theme->text_dim, 2);
             gui_text(&screen, it->x + 20, ty, user_name, theme->text, 2);
             if (f) gui_fill(&screen, it->x + 22 + gui_text_width(user_name, 2), ty + 4, 4, 24, theme->accent);
         } else if (it->role == GUI_ROLE_RADIO) {
             gui_rounded(&screen, it->x, it->y, it->w, it->h, 10, f ? theme->selected : (h ? theme->hover : theme->background));
-            if (f) gui_frame(&screen, it->x, it->y, it->w, it->h, 3, theme->accent);
+            gui_outline(&screen, it->x, it->y, it->w, it->h, 10, f ? 2 : 1, f ? theme->accent : theme->panel_border);
             int cx = it->x + 30, cy = it->y + it->h / 2;
             gui_ring(&screen, cx, cy, 12, 3, it->checked ? theme->accent : theme->text_dim);
             if (it->checked) gui_circle(&screen, cx, cy, 5, theme->accent);
             gui_text(&screen, it->x + 60, it->y + (it->h - 32) / 2, it->name,
                      it->disabled ? theme->text_dim : theme->text, 2);
         } else {
-            bool primary = it->action != ACT_BACK;
-            uint32_t fill = primary ? theme->accent : (h ? theme->hover : theme->background);
+            bool primary = it->action != ACT_BACK && it->action != ACT_PASSWORD;
+            int lit = glide(0x5E7000u + (uint32_t)it->action, h ? 255 : 0);
+            uint32_t fill = primary ? gui_blend(theme->accent, 0xFFFFFF, lit * 46 / 255) : gui_blend(theme->panel, theme->text, 18 + lit * 22 / 255);
             gui_rounded(&screen, it->x, it->y, it->w, it->h, 12, fill);
-            if (f) gui_frame(&screen, it->x - 3, it->y - 3, it->w + 6, it->h + 6, 3, theme->accent2);
+            if (!primary) gui_outline(&screen, it->x, it->y, it->w, it->h, 12, 1, theme->panel_border);
+            if (f) gui_outline(&screen, it->x - 4, it->y - 4, it->w + 8, it->h + 8, 16, 2, theme->accent);
             gui_text_centered(&screen, it->x + it->w / 2, it->y + (it->h - 32) / 2, it->name,
-                              primary ? 0x0A0F14 : theme->text, 2);
+                              primary ? on_accent() : theme->text, 2);
         }
     }
 }

@@ -14,6 +14,8 @@ wfont_data_table:
 	.quad f_mono_b, f_mono_b_end - f_mono_b
 	.quad f_sym_r, f_sym_r_end - f_sym_r
 	.quad f_sym_b, f_sym_b_end - f_sym_b
+	.quad f_ui_r, f_ui_r_end - f_ui_r
+	.quad f_ui_b, f_ui_b_end - f_ui_b
 
 	.balign 16
 f_sans_r:	.incbin "desktop/fonts/LiberationSans-Regular.ttf"
@@ -48,4 +50,10 @@ f_sym_r_end:
 	.balign 16
 f_sym_b:	.incbin "desktop/fonts/DejaVuSans-Bold.ttf"
 f_sym_b_end:
+	.balign 16
+f_ui_r:	.incbin "desktop/fonts/Inter-Regular.ttf"
+f_ui_r_end:
+	.balign 16
+f_ui_b:	.incbin "desktop/fonts/Inter-SemiBold.ttf"
+f_ui_b_end:
 	.section .note.GNU-stack,""

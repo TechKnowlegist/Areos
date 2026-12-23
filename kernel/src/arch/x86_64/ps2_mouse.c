@@ -152,6 +152,7 @@ static void absolute_read(void) {
         uint32_t y = (r[2] & 0xFFFF) * height / (VM_RANGE + 1);
         event.x = (uint16_t)x;
         event.y = (uint16_t)y;
+        event.wheel = (int8_t)r[3];
         mouse_add_event(event);
     }
 }

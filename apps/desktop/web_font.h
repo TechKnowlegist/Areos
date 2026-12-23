@@ -9,7 +9,7 @@
 
 #include "web_port.h"
 
-enum { WF_SANS, WF_SERIF, WF_MONO };
+enum { WF_SANS, WF_SERIF, WF_MONO, WF_DESKTOP };   // WF_DESKTOP: Inter, for the desktop itself
 
 // A font is picked by family, weight and slant. Returns a font number.
 int wfont_pick(int family, bool bold, bool italic);
@@ -32,6 +32,10 @@ struct wglyph {
     const uint8_t *alpha;
 };
 const struct wglyph *wfont_glyph(int font, int px, uint32_t cp);
+
+// The same, moved right by `quarters` of a pixel (0-3), so letters can sit
+// closer to exactly where they belong.
+const struct wglyph *wfont_glyph_shifted(int font, int px, uint32_t cp, int quarters);
 
 // Is this letter drawn with an emoji-like symbol the fonts lack? (Nothing is drawn.)
 bool wfont_has(int font, uint32_t cp);

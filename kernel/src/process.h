@@ -63,6 +63,8 @@ void process_request_launch(const char *name, bool come_back);
 void process_set_argument(const char *text);
 const char *process_argument(void);   // what the running program was given
 
+bool process_launch_waiting(void);    // is another program about to start?
+
 // If a launch was requested, copy the details out (and clear the request).
 bool process_take_launch(char *name, bool *come_back);
 

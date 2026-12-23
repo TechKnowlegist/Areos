@@ -21,6 +21,7 @@
 #include "power.h"
 #include "settings.h"
 #include "storage.h"
+#include "splash.h"
 #include "process.h"
 #include "pmm.h"
 #include "panic.h"
@@ -667,8 +668,15 @@ void shell_run(const char *autostart) {
     if (autostart != NULL && files_find(autostart) != NULL) {
         console_set_color(COLOR_DIM);
         console_print(STR_AUTOSTART "\n");
+        process_set_argument("startup");     // the desktop's cue to finish the animation
         run_by_name(autostart);
     }
+    splash_stop();
+    console_pause_screen(false);
+    console_set_color(COLOR_GREEN);
+    console_print(STR_SHELL_BANNER "\n");
+    console_set_color(COLOR_DIM);
+    console_print(STR_SHELL_HINT "\n\n");
     char line[LINE_MAX_LENGTH];
     for (;;) {
         console_set_color(COLOR_GREEN);

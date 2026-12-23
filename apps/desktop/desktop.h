@@ -46,7 +46,7 @@ void request_redraw(void);
 enum icon_kind {
     ICON_PROGRAM, ICON_SETTINGS, ICON_ABOUT, ICON_TERMINAL, ICON_CALCULATOR, ICON_NOTES,
     ICON_STARFIELD, ICON_HELLO, ICON_COUNTDOWN, ICON_OOPS, ICON_POWER, ICON_RESTART, ICON_LOGO,
-    ICON_BROWSER, ICON_QUICK, ICON_FILES, ICON_DOOM, ICON_PAINT,
+    ICON_BROWSER, ICON_QUICK, ICON_FILES, ICON_DOOM, ICON_PAINT, ICON_SEARCH, ICON_LOCK,
 };
 
 void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int size);
@@ -59,6 +59,54 @@ enum wallpaper_kind { WALLPAPER_NEBULA, WALLPAPER_PLANET, WALLPAPER_PLAIN };
 void wallpaper_init(int width, int height);
 void wallpaper_build(enum wallpaper_kind kind, bool light);
 void wallpaper_draw(struct gui_canvas *to);   // copy it onto a canvas
+extern struct gui_canvas glass;               // the whole wallpaper, blurred and tinted
+// A frosted glass panel at (x, y) on the screen.
+void glass_draw(struct gui_canvas *c, int x, int y, int w, int h, int radius, int alpha);
+
+// ---- Letters (ui_font.c) ----
+
+void ui_font_start(void);
+// Every letter exactly 8 * scale pixels wide, for typing areas.
+void text_mono(struct gui_canvas *c, int x, int y, const char *text, uint32_t color, int scale, bool bold);
+// Text that ends in "..." if it's too wide.
+void text_fitted(struct gui_canvas *c, int x, int y, int max_width, const char *text, uint32_t color, int scale);
+
+// ---- Small animations (glide.c) ----
+
+extern bool motion_on;                        // the Animations switch in Settings
+int glide(uint32_t name, int target);         // moves towards target (0-255) a bit every frame
+void glide_frame(void);
+bool glide_moving(void);
+void apply_motion(bool on);
+
+// ---- How controls look (controls.c) ----
+
+uint32_t on_accent(void);
+void draw_focus_ring(struct gui_canvas *c, int x, int y, int w, int h, int radius);
+void draw_card(struct gui_canvas *c, int x, int y, int w, int h);
+void draw_text_field(struct gui_canvas *c, int x, int y, int w, int h, const char *text, const char *hint,
+                     bool focused, bool selected);
+void draw_main_button(struct gui_canvas *c, const struct gui_item *item, bool focused, bool hovered);
+void draw_slider(struct gui_canvas *c, const struct gui_item *item, int permille, bool focused, bool hovered);
+
+// ---- The mouse pointer (pointer.c) ----
+
+enum { POINTER_ARROW, POINTER_TEXT, POINTER_CROSS, POINTER_SIDEWAYS, POINTER_UP_DOWN, POINTER_DOWNHILL, POINTER_UPHILL, POINTER_COUNT };
+void pointer_place(int shape, int size, int *left, int *top);     // where its square goes, for the mouse's position
+void pointer_draw(struct gui_canvas *c, int shape, int size);
+
+// ---- Starting up and locking ----
+
+void boot_finish(const struct gui_canvas *desktop);     // the end of the start-up animation (boot.c)
+bool lock_active(void);                                 // is the lock screen (or the password screen) up?
+void lock_screen(void);
+void lock_change_password(void (*done)(void));          // set, change or remove the password
+bool lock_has_password(void);
+void lock_key(struct areos_key_event *e);
+void lock_click(void);
+void lock_mouse_move(void);
+bool lock_animating(void);
+void lock_draw(void);
 
 // ---- Things you can open ----
 
@@ -96,6 +144,9 @@ enum action_kind {
     A_CONTENT,            // index = something inside a window (the window decides)
     A_QUICK_BUTTON,       // the quick settings button on the taskbar
     A_QUICK,              // index = something in quick settings
+    A_SEARCH,             // the launcher's search box
+    A_SETTINGS_PAGE,      // index = a page of Settings
+    A_LOCK,
 };
 
 #define ACTION(kind, index) ((kind) * 1000 + (index))
@@ -105,7 +156,7 @@ enum action_kind {
 // ---- Keyboard focus ----
 // The keyboard is always in one "zone"; F6 moves between them.
 
-enum zone { ZONE_DESKTOP, ZONE_TASKBAR, ZONE_START, ZONE_WINDOW, ZONE_QUICK };
+enum zone { ZONE_DESKTOP, ZONE_TASKBAR, ZONE_START, ZONE_WINDOW, ZONE_QUICK, ZONE_MENU };
 
 extern enum zone zone;
 void set_zone(enum zone z, bool announce);
@@ -113,6 +164,18 @@ void announce_where(void);
 void announce_item(struct gui_item *items, int count, int focus);
 
 // ---- Windows ----
+
+struct menu_entry { const char *label; int action; bool disabled; };
+#define MENU_MOST 10
+
+// The right-click menu (menu.c).
+void menu_open(const struct menu_entry *list, int n, int x, int y);
+void menu_close(void);
+bool menu_is_open(void);
+bool menu_animating(void);
+bool menu_contains(int x, int y);
+int menu_items(struct gui_item *items, int max);
+void menu_draw(int focus, int hovered);
 
 enum window_kind { WIN_SETTINGS, WIN_ABOUT, WIN_CALCULATOR, WIN_NOTES, WIN_BROWSER, WIN_FILES, WIN_PAINT, WIN_COUNT };
 
@@ -155,6 +218,11 @@ int window_items(struct window *w, struct gui_item *items, int max);
 struct window *window_at(int x, int y);
 bool window_title_at(struct window *w, int x, int y);   // on its title bar (for dragging)
 void window_moved(struct window *w);
+// Changing a window's size by its edges. window_edge_at says which edges are under
+// a point: EDGE_ values added together, 0 if none.
+enum { EDGE_LEFT = 1, EDGE_RIGHT = 2, EDGE_TOP = 4, EDGE_BOTTOM = 8 };
+struct window *window_edge_at(int x, int y, int *edges);
+void window_drag_edge(struct window *w, int edges, int x, int y);
 
 // Window management: bigger, smaller, half the screen.
 void window_set_snap(struct window *w, int snap);   // SNAP_*; SNAP_NONE restores
@@ -178,6 +246,8 @@ struct window_app {
     void (*choose)(int content_index);     // an item with A_CONTENT was chosen
     void (*opened)(void);                  // just opened (optional)
     void (*drag)(int x, int y, bool held); // after pressing on a canvas: the mouse moved, or let go (optional)
+    void (*scroll)(int rows);              // the mouse wheel (positive is down) (optional)
+    int (*menu)(struct menu_entry *list, int x, int y);     // right-clicked at x, y (or -1, -1: the keyboard) (optional)
     void (*tick)(void);                    // called every frame while open (optional)
 };
 
@@ -190,6 +260,7 @@ extern int slider_click;
 // Set while a slider is moved with the keyboard: -1 / +1 (or -5 / +5 for
 // Page Down / Page Up). Window apps read this in choose().
 extern int slider_step;
+extern bool slider_held;                  // the mouse is dragging a slider
 
 // Handy for apps: open a window and move keyboard focus into it.
 void open_window(enum window_kind kind);
@@ -218,6 +289,9 @@ void shell_draw_taskbar(int focus, int hovered);
 void shell_draw_start(int focus, int hovered);
 void start_open(void);
 void start_close(void);
+void start_type(struct areos_key_event *e);      // typing searches
+int start_best(void);                            // what Enter in the search box opens, or -1
+#define START_COLUMNS 5
 bool start_is_open(void);
 bool start_animating(void);
 bool start_contains(int x, int y);
@@ -229,8 +303,6 @@ bool quick_contains(int x, int y);
 int quick_items(struct gui_item *items, int max);
 void shell_draw_quick(int focus, int hovered);
 void quick_choose(int index);
-// Draw a slider (used by quick settings and Settings). permille: 0-1000.
-void shell_draw_slider(struct gui_canvas *c, const struct gui_item *item, int permille, bool focused, bool hovered);
 bool quick_key(struct areos_key_event *e, int focus);   // sliders: Left/Right
 void toast_show(const char *text);
 bool toast_active(void);

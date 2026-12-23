@@ -15,7 +15,7 @@ static const char *page_names[PAGE_COUNT] = {
 
 // What each page is for, said when you arrive on it.
 static const char *page_descriptions[PAGE_COUNT] = {
-    "System: your name, the clock, and running setup again.",
+    "System: your name, the clock, the lock screen, and running setup again.",
     "Personalization: dark or light mode, the wallpaper and the accent colour.",
     "Sound: how loud AREOS is.",
     "Accessibility: the screen reader, its voice and speed, how much AREOS describes, "
@@ -37,6 +37,7 @@ enum {
     VOLUME = 30, TEST_SOUND,
     SPEECH = 40, VOICE_PICK = 41,
     SPEED = 45, DETAILED, BRIEF, POINTER_FIRST = 48,   // 48-50
+    MOTION = 52, PASSWORD = 54, LOCK_NOW
 };
 
 static const char *accent_names[5] = { "Green", "Blue", "Purple", "Orange", "Pink" };
@@ -83,6 +84,8 @@ static int build(struct gui_item *items, int max) {
         add(items, &n, "12-hour clock (3:45 PM)", GUI_ROLE_RADIO, CLOCK_12, !clock_24h, PAGE_X, 196, ROW_W, ROW_H);
         add(items, &n, "24-hour clock (15:45)", GUI_ROLE_RADIO, CLOCK_24, clock_24h, PAGE_X, 234, ROW_W, ROW_H);
         add(items, &n, "Run setup again", GUI_ROLE_BUTTON, RUN_SETUP, false, PAGE_X, 312, 200, 38);
+        add(items, &n, lock_has_password() ? "Change or remove password" : "Set a password", GUI_ROLE_BUTTON, PASSWORD, false, RIGHT_X + 60, 100, 236, 38);
+        add(items, &n, "Lock now", GUI_ROLE_BUTTON, LOCK_NOW, false, RIGHT_X + 60, 146, 236, 38);
         break;
     case PERSONALIZATION:
         add(items, &n, "Dark mode", GUI_ROLE_RADIO, DARK, !light_mode, PAGE_X, 96, ROW_W, ROW_H);
@@ -115,6 +118,7 @@ static int build(struct gui_item *items, int max) {
         items[n - 1].value = speed_text;
         add(items, &n, "Detailed descriptions", GUI_ROLE_RADIO, DETAILED, detailed, RIGHT_X, 96, ROW_W - 20, ROW_H);
         add(items, &n, "Brief descriptions", GUI_ROLE_RADIO, BRIEF, !detailed, RIGHT_X, 134, ROW_W - 20, ROW_H);
+        add(items, &n, "Animations", GUI_ROLE_SWITCH, MOTION, motion_on, PAGE_X, 342, ROW_W, 40);
         for (int p = 0; p < 3; p++) {
             add(items, &n, pointer_names[p], GUI_ROLE_RADIO, POINTER_FIRST + p, mouse_size == p,
                 RIGHT_X, 212 + p * 38, ROW_W - 20, ROW_H);
@@ -138,43 +142,18 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
     for (int i = 0; i < count; i++) {
         struct gui_item *it = &items[i];
         bool focused = i == focus, hovered = i == hovered_window_item;
-        if (it->role == GUI_ROLE_TAB) {
-            if (it->checked || focused || hovered) {
-                gui_rounded(c, it->x, it->y, it->w, it->h, 8, it->checked ? theme->selected : theme->hover);
-            }
-            if (it->checked) gui_rounded(c, it->x, it->y + 10, 4, it->h - 20, 2, theme->accent);
-            gui_text(c, it->x + 16, it->y + (it->h - 16) / 2, it->name, theme->text, 1);
-            if (focused) gui_frame(c, it->x, it->y, it->w, it->h, 2, theme->accent);
-        } else if (it->role == GUI_ROLE_SLIDER) {
+        if (it->role == GUI_ROLE_SLIDER) {
             int what = ACTION_INDEX(it->action);
             int permille = what == VOLUME ? volume_level() * 10
                          : what == VOICE_PICK ? current_voice() * 1000 / (VOICE_COUNT - 1)
                          : (speech_speed() - 50) * 1000 / 250;
-            shell_draw_slider(c, it, permille, focused, hovered);
-        } else if (it->role == GUI_ROLE_SWITCH) {
-            if (focused || hovered) gui_rounded(c, it->x, it->y, it->w, it->h, 8, focused ? theme->selected : theme->hover);
-            gui_text(c, it->x + 12, it->y + (it->h - 16) / 2, it->name, theme->text, 1);
-            // The switch itself: a pill with a knob, on the right.
-            int sx = it->x + it->w - 64, sy = it->y + (it->h - 22) / 2;
-            gui_rounded(c, sx, sy, 48, 22, 11, it->checked ? theme->accent : theme->panel_border);
-            gui_circle(c, it->checked ? sx + 37 : sx + 11, sy + 11, 8, it->checked ? theme->panel : theme->text);
-            gui_text(c, sx - 34, it->y + (it->h - 16) / 2, it->checked ? "On" : "Off", theme->text_dim, 1);
-            if (focused) gui_frame(c, it->x, it->y, it->w, it->h, 2, theme->accent);
-        } else if (it->role == GUI_ROLE_TEXT_FIELD) {
-            gui_rounded(c, it->x, it->y, it->w, it->h, 6, theme->background);
-            gui_frame(c, it->x, it->y, it->w, it->h, focused ? 2 : 1, focused ? theme->accent : theme->panel_border);
-            const char *v = it->value && it->value[0] ? it->value : "Type your name";
-            gui_text(c, it->x + 10, it->y + 10, v, it->value && it->value[0] ? theme->text : theme->text_dim, 1);
-            if (focused) {
-                int cx = it->x + 10 + gui_text_width(it->value ? it->value : "", 1);
-                gui_fill(c, cx + 1, it->y + 9, 2, 18, theme->accent);
-            }
+            draw_slider(c, it, permille, focused, hovered);
         } else {
             draw_window_item(c, it, focused, hovered);
             // Accent radios get a swatch of their colour.
             int what = ACTION_INDEX(it->action);
             if (what >= ACCENT_FIRST && what < ACCENT_FIRST + 5) {
-                gui_rounded(c, it->x + it->w - 36, it->y + 7, 24, it->h - 14, 5, accent_swatches[what - ACCENT_FIRST]);
+                gui_circle(c, it->x + it->w - 24, it->y + it->h / 2, 9, accent_swatches[what - ACCENT_FIRST]);
             }
         }
     }
@@ -186,6 +165,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         heading(c, PAGE_X, 76, "Your name (for greetings)");
         heading(c, PAGE_X, 170, "Clock");
         heading(c, PAGE_X, 286, "Setup");
+        heading(c, RIGHT_X + 60, 76, "Lock screen");
         break;
     case PERSONALIZATION:
         heading(c, PAGE_X, 70, "Theme");
@@ -200,7 +180,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         break;
     case ACCESSIBILITY:
         heading(c, PAGE_X, 70, "Built-in screen reader (Ctrl+Alt+S)");
-        gui_text(c, PAGE_X, 336, "Voice: Left and Right change it. 10 voices in all.", theme->text_dim, 1);
+        heading(c, PAGE_X, 318, "Motion");
         heading(c, RIGHT_X, 70, "Descriptions");
         heading(c, RIGHT_X, 186, "Mouse pointer size");
         break;
@@ -346,6 +326,9 @@ static void choose(int what) {
         break;
     }
     case SPEED:       apply_speech_speed(slider_value(speech_speed(), 50, 300, 10)); break;
+    case MOTION:      apply_motion(!motion_on); break;
+    case PASSWORD:    lock_change_password(NULL); break;
+    case LOCK_NOW:    lock_screen(); break;
     case DETAILED:    apply_detailed(true); break;
     case BRIEF:       apply_detailed(false); break;
     default:

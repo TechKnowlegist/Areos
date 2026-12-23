@@ -12,7 +12,6 @@
 #define STR_BOOT_SLOGAN     "It can run Doom. That's it."
 #define STR_DEV_WARNING_1   "DEVELOPMENT BUILD: things are broken."
 #define STR_DEV_WARNING_2   "Do NOT install on a real machine. Use an emulator."
-#define STR_REAL_MACHINE    "If you're seeing this on a real machine, that's not good."
 #define STR_BOOT_MEMORY_1   "Memory: "
 #define STR_BOOT_MEMORY_2   " MB ready."
 // Speech (the built-in screen reader)

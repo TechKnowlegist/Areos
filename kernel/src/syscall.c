@@ -199,7 +199,7 @@ void syscall_dispatch(struct interrupt_frame *frame) {
     case SYS_MOUSE_EVENT: {
         // Packed: bits 0-15 dx, 16-31 dy, 32-34 buttons, bit 40 "there was an event",
         // bit 41 "absolute": then bits 0-15 / 16-31 are the x / y position instead,
-        // in the app's own pixels.
+        // in the app's own pixels. Bits 48-55: the wheel (positive is down).
         struct mouse_event event;
         result = 0;
         if (mouse_try_get_event(&event)) {
@@ -214,6 +214,7 @@ void syscall_dispatch(struct interrupt_frame *frame) {
                    | ((uint64_t)second << 16)
                    | ((uint64_t)event.buttons << 32)
                    | (1ULL << 40)
+                   | ((uint64_t)(uint8_t)event.wheel << 48)
                    | (event.absolute ? (1ULL << 41) : 0);
         }
         break;

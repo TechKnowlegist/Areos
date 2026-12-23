@@ -301,6 +301,10 @@ const char *process_argument(void) {
     return argument_now;
 }
 
+bool process_launch_waiting(void) {
+    return launch.requested;
+}
+
 bool process_take_launch(char *name, bool *come_back) {
     if (!launch.requested) {
         return false;

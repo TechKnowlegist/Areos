@@ -72,6 +72,8 @@
 #define AREOS_SETTING_VOLUME       14  // 0 = full (never set), otherwise volume + 1 (1-101)
 #define AREOS_SETTING_ACCENT       15  // 0 green, 1 blue, 2 purple, 3 orange, 4 pink
 #define AREOS_SETTING_CLOCK_24H    16  // 1 = 24-hour clock
+#define AREOS_SETTING_LOCK_FIRST   17  // 17-22: the lock screen's password, scrambled
+#define AREOS_SETTING_STILL        23  // 1 = no animations
 #define AREOS_SETTING_NAME_FIRST  8   // 8-11: the user's name, 8 letters per setting
 
 // The AREOS colors, so programs can match the system's look.
@@ -236,6 +238,7 @@ struct areos_mouse_event {
     int dx, dy;        // how far it moved (right and DOWN are positive)
     uint8_t buttons;   // AREOS_MOUSE_ buttons held right now
     bool absolute;     // true: dx/dy are 0, and x/y say exactly where it is
+    int wheel;         // scrolled this many notches (positive is down)
     int x, y;          // (absolute only) the pointer's position, in your pixels
 };
 
@@ -247,6 +250,7 @@ static inline bool areos_mouse_event(struct areos_mouse_event *event) {
     }
     event->buttons = (uint8_t)((result >> 32) & 0x7);
     event->absolute = (result >> 41) & 1;
+    event->wheel = (int8_t)(result >> 48 & 0xFF);
     if (event->absolute) {
         // In an emulator, AREOS knows exactly where your pointer is.
         event->dx = event->dy = 0;

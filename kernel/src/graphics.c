@@ -6,6 +6,8 @@
 #include "heap.h"
 #include "memory.h"
 #include "lang_en.h"
+#include "process.h"
+#include "splash.h"
 
 static struct limine_framebuffer *screen;
 static bool active = false;
@@ -54,11 +56,16 @@ bool graphics_start(void) {
     if (active) {
         return true;
     }
-    saved_screen = kmalloc(screen_bytes());
-    if (saved_screen == NULL) {
-        return false;
+    // From the start-up screen there's no text to put back afterwards, and the
+    // planet stays up until the program draws something.
+    bool from_splash = splash_showing();
+    if (!from_splash) {
+        saved_screen = kmalloc(screen_bytes());
+        if (saved_screen == NULL) {
+            return false;
+        }
+        memcpy(saved_screen, screen->address, screen_bytes());
     }
-    memcpy(saved_screen, screen->address, screen_bytes());
     console_pause_screen(true);
     active = true;
     // The screen is off-limits to text now, but this still reaches the
@@ -66,7 +73,7 @@ bool graphics_start(void) {
     console_print(STR_GRAPHICS_ON "\n");
 
     // Start from a clean black screen.
-    memset(screen->address, 0, screen_bytes());
+    if (!from_splash) memset(screen->address, 0, screen_bytes());
     return true;
 }
 
@@ -74,9 +81,14 @@ void graphics_stop(void) {
     if (!active) {
         return;
     }
+    splash_stop();
     console_print(STR_GRAPHICS_OFF "\n");  // terminal only, like above
-    memcpy(screen->address, saved_screen, screen_bytes());
-    kfree(saved_screen);
+    if (saved_screen != NULL && !process_launch_waiting()) {
+        memcpy(screen->address, saved_screen, screen_bytes());
+    } else {
+        console_start_over();   // no old text flashing by between two programs
+    }
+    if (saved_screen != NULL) kfree(saved_screen);
     saved_screen = NULL;
     active = false;
     console_pause_screen(false);
@@ -104,6 +116,7 @@ void graphics_draw(const uint32_t *pixels, uint32_t width, uint32_t height) {
     if (!active || width == 0 || height == 0) {
         return;
     }
+    splash_stop();
 
     // Biggest whole-number zoom that fits, so pixels stay crisp and square.
     uint32_t scale_x = (uint32_t)screen->width / width;

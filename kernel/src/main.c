@@ -21,6 +21,7 @@
 #include "serial.h"
 #include "settings.h"
 #include "storage.h"
+#include "splash.h"
 
 // Set the base revision to 6, this is recommended as this is the latest
 // base revision described by the Limine boot protocol specification.
@@ -123,6 +124,11 @@ void kmain(void) {
     console_init(framebuffer);    // again, in case the screen just changed size
     graphics_init(framebuffer);
 
+    // Show the planet while everything starts, unless the boot menu asked for text only.
+    bool text_only = cmdline_request.response != NULL
+                  && text_contains(cmdline_request.response->cmdline, "text");
+    if (!text_only) splash_start(framebuffer);
+
     console_set_color(COLOR_GREEN);
     console_print(STR_BOOT_TITLE "\n");
     console_set_color(COLOR_BLUE);
@@ -130,9 +136,7 @@ void kmain(void) {
 
     console_set_color(COLOR_WARNING);
     console_print(STR_DEV_WARNING_1 "\n");
-    console_print(STR_DEV_WARNING_2 "\n");
-    console_set_color(COLOR_DIM);
-    console_print(STR_REAL_MACHINE "\n\n");
+    console_print(STR_DEV_WARNING_2 "\n\n");
 
     // The rest of the memory system.
     heap_init();
@@ -169,15 +173,6 @@ void kmain(void) {
     // The built-in screen reader: a voice, through the sound card.
     speech_init();
     console_print("\n");
-
-    console_set_color(COLOR_GREEN);
-    console_print(STR_SHELL_BANNER "\n");
-    console_set_color(COLOR_DIM);
-    console_print(STR_SHELL_HINT "\n\n");
-
-    // Start the desktop, unless the boot menu asked for text only.
-    bool text_only = cmdline_request.response != NULL
-                  && text_contains(cmdline_request.response->cmdline, "text");
 
     // Hand control to the command line. It never comes back.
     shell_run(text_only ? NULL : "desktop");

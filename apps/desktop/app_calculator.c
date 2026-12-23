@@ -203,11 +203,11 @@ static void press(char key) {
 
 // Button layout: what's printed on it, the key it presses, and its spoken name.
 static const struct { const char *label; char key; const char *name; } buttons[20] = {
-    { "C", 'C', "Clear" }, { "<-", 'B', "Backspace" }, { "%", '%', "Percent" }, { "/", '/', "Divide" },
-    { "7", '7', "7" },     { "8", '8', "8" },          { "9", '9', "9" },       { "x", '*', "Times" },
-    { "4", '4', "4" },     { "5", '5', "5" },          { "6", '6', "6" },       { "-", '-', "Minus" },
+    { "C", 'C', "Clear" }, { "\u232B", 'B', "Backspace" }, { "%", '%', "Percent" }, { "\u00F7", '/', "Divide" },
+    { "7", '7', "7" },     { "8", '8', "8" },          { "9", '9', "9" },       { "\u00D7", '*', "Times" },
+    { "4", '4', "4" },     { "5", '5', "5" },          { "6", '6', "6" },       { "\u2212", '-', "Minus" },
     { "1", '1', "1" },     { "2", '2', "2" },          { "3", '3', "3" },       { "+", '+', "Plus" },
-    { "+/-", 'N', "Plus minus" }, { "0", '0', "0" },   { ".", '.', "Point" },   { "=", '=', "Equals" },
+    { "\u00B1", 'N', "Plus minus" }, { "0", '0', "0" },   { ".", '.', "Point" },   { "=", '=', "Equals" },
 };
 
 #define CELL_W 72
@@ -229,7 +229,7 @@ static int build(struct gui_item *items, int max) {
 
 static void draw(struct gui_canvas *c, struct gui_item *items, int count, int focus) {
     // The display.
-    gui_rounded(c, GRID_X, 16, 4 * CELL_W + 3 * GAP, 88, 10, theme->background);
+    draw_card(c, GRID_X, 16, 4 * CELL_W + 3 * GAP, 88);
     gui_text(c, GRID_X + 4 * CELL_W + 3 * GAP - 14 - gui_text_width(expression, 1), 26,
              expression, theme->text_dim, 1);
     char shown[40];
@@ -245,12 +245,13 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         struct gui_item *it = &items[i];
         char k = buttons[i].key;
         bool is_op = k == '/' || k == '*' || k == '-' || k == '+' || k == 'C' || k == 'B' || k == '%' || k == 'N';
-        uint32_t fill = k == '=' ? theme->accent : (is_op ? theme->hover : theme->background);
-        if (i == hovered_window_item && k != '=') fill = theme->selected;
-        gui_rounded(c, it->x, it->y, it->w, it->h, 10, fill);
-        uint32_t text_color = k == '=' ? 0x0A0F14 : (is_op ? theme->accent2 : theme->text);
+        uint32_t rest = gui_blend(theme->panel, theme->text, is_op ? 34 : 14);
+        int lit = glide(0xCA1C00u + (uint32_t)i, i == hovered_window_item ? 255 : 0);
+        gui_rounded(c, it->x, it->y, it->w, it->h, 8, k == '=' ? gui_blend(theme->accent, 0xFFFFFF, lit * 50 / 255) : gui_blend(rest, theme->text, lit * 26 / 255));
+        gui_outline(c, it->x, it->y, it->w, it->h, 8, 1, gui_blend(k == '=' ? theme->accent : rest, theme->text, 26));
+        uint32_t text_color = k == '=' ? on_accent() : (is_op ? theme->accent : theme->text);
         gui_text_centered(c, it->x + it->w / 2, it->y + (it->h - 32) / 2, buttons[i].label, text_color, 2);
-        if (i == focus) gui_frame(c, it->x, it->y, it->w, it->h, 3, theme->accent2);
+        if (i == focus) draw_focus_ring(c, it->x, it->y, it->w, it->h, 8);
     }
 }
 

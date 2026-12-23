@@ -27,6 +27,7 @@ struct input_event {
 #define TYPE_POSITION  3      // moved to
 #define CODE_X         0
 #define CODE_Y         1
+#define CODE_WHEEL     8      // positive is up
 #define POSITION_RANGE 0x7FFF
 #define BUTTON_FIRST   0x110  // left, right, middle
 
@@ -92,6 +93,7 @@ static void on_event(const struct input_event *event) {
     case TYPE_MOVE:
         if (event->code == CODE_X) pending.dx = (int16_t)(pending.dx + (int32_t)event->value);
         else if (event->code == CODE_Y) pending.dy = (int16_t)(pending.dy + (int32_t)event->value);
+        else if (event->code == CODE_WHEEL) pending.wheel = (int8_t)(pending.wheel - (int32_t)event->value);
         else break;
         mouse_changed = true;
         break;
@@ -106,8 +108,10 @@ static void on_event(const struct input_event *event) {
         if (mouse_changed) {
             pending.x = (uint16_t)((uint64_t)position_x * graphics_screen_width() / (POSITION_RANGE + 1));
             pending.y = (uint16_t)((uint64_t)position_y * graphics_screen_height() / (POSITION_RANGE + 1));
+            if (position_x != 0 || position_y != 0) pending.absolute = true;   // a scroll happens where the pointer is
             mouse_add_event(pending);
             pending.dx = pending.dy = 0;
+            pending.wheel = 0;
             mouse_changed = false;
         }
         break;

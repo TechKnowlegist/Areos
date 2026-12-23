@@ -257,6 +257,48 @@ void window_toggle_maximize(struct window *w) {
     window_set_snap(w, w->snap == SNAP_MAXIMIZED ? SNAP_NONE : SNAP_MAXIMIZED);
 }
 
+// ---- Changing size by the edges ----
+
+#define GRAB 6            // how close to an edge counts
+#define SMALLEST_W 480
+#define SMALLEST_H 320
+
+struct window *window_edge_at(int x, int y, int *edges) {
+    *edges = 0;
+    for (int i = order_count - 1; i >= 0; i--) {
+        struct window *w = &windows[order[i]];
+        if (!w->open || w->minimized || w->anim != ANIM_NONE) continue;
+        if (x < w->x - GRAB || y < w->y - GRAB || x >= w->x + w->w + GRAB || y >= w->y + w->h + GRAB) continue;
+        if (y >= screen.height - TASKBAR_H) return NULL;
+        if (window_app_for(w->kind)->resizable && w->snap == SNAP_NONE) {
+            // Corners are easier to grab than they look.
+            int near_x = GRAB * 2, near_y = GRAB * 2;
+            bool on_side = x < w->x + 2 || x >= w->x + w->w - 2, on_end = y < w->y + 2 || y >= w->y + w->h - 2;
+            if (on_side || on_end) {
+                if (x < w->x + (on_end ? near_x : 2)) *edges |= EDGE_LEFT;
+                if (x >= w->x + w->w - (on_end ? near_x : 2)) *edges |= EDGE_RIGHT;
+                if (y < w->y + (on_side ? near_y : 2)) *edges |= EDGE_TOP;
+                if (y >= w->y + w->h - (on_side ? near_y : 2)) *edges |= EDGE_BOTTOM;
+                return w;
+            }
+        }
+        return NULL;      // inside this window: the ones behind it don't matter
+    }
+    return NULL;
+}
+
+void window_drag_edge(struct window *w, int edges, int x, int y) {
+    int left = w->x, top = w->y, right = w->x + w->w, bottom = w->y + w->h;
+    int floor = screen.height - TASKBAR_H;
+    if (edges & EDGE_LEFT) left = x > right - SMALLEST_W ? right - SMALLEST_W : (x < 0 ? 0 : x);
+    if (edges & EDGE_RIGHT) right = x < left + SMALLEST_W ? left + SMALLEST_W : (x > screen.width ? screen.width : x);
+    if (edges & EDGE_TOP) top = y > bottom - SMALLEST_H ? bottom - SMALLEST_H : (y < 0 ? 0 : y);
+    if (edges & EDGE_BOTTOM) bottom = y < top + SMALLEST_H ? top + SMALLEST_H : (y > floor ? floor : y);
+    if (right - left > screen.width) right = left + screen.width;
+    if (bottom - top > floor) bottom = top + floor;
+    set_bounds(w, left, top, right - left, bottom - top);
+}
+
 // Like Windows' Win+arrow keys.
 void window_snap_key(struct window *w, int direction) {
     // direction: 0 left, 1 right, 2 up, 3 down
@@ -293,38 +335,17 @@ void window_unsnap_for_drag(struct window *w, int mouse_x) {
 
 // ---- Drawing ----
 
-void draw_window_item(struct gui_canvas *c, const struct gui_item *item, bool focused, bool hovered) {
-    uint32_t text_color = item->disabled ? theme->text_dim : theme->text;
-    int text_y = item->y + (item->h - gui_text_height(1)) / 2;
-    if (item->role == GUI_ROLE_RADIO) {
-        if (focused || hovered) {
-            gui_rounded(c, item->x, item->y, item->w, item->h, 8, focused ? theme->selected : theme->hover);
-        }
-        int dot_x = item->x + 20, dot_y = item->y + item->h / 2;
-        gui_ring(c, dot_x, dot_y, 9, 2, item->checked ? theme->accent : theme->text_dim);
-        if (item->checked) gui_circle(c, dot_x, dot_y, 4, theme->accent);
-        gui_text(c, item->x + 40, text_y, item->name, text_color, 1);
-        if (focused) gui_frame(c, item->x, item->y, item->w, item->h, 2, theme->accent);
-        return;
-    }
-    // A normal button.
-    gui_rounded(c, item->x, item->y, item->w, item->h, 8,
-                focused ? theme->selected : (hovered ? theme->hover : theme->background));
-    if (focused) {
-        gui_frame(c, item->x, item->y, item->w, item->h, 2, theme->accent);
-    } else {
-        gui_frame(c, item->x + 4, item->y, item->w - 8, 1, 1, theme->panel_border);
-        gui_frame(c, item->x + 4, item->y + item->h - 1, item->w - 8, 1, 1, theme->panel_border);
-    }
-    gui_text_centered(c, item->x + item->w / 2, text_y, item->name, text_color, 1);
-}
+#define CORNER 10       // how round a window's corners are
+
+static int corner_of(const struct window *w) { return w->snap == SNAP_NONE ? CORNER : 0; }
 
 static void draw_title_bar(struct window *w, bool active, struct gui_item *items, int count) {
     struct gui_canvas *c = &w->canvas;
-    gui_fill(c, 0, 0, w->w, TITLE_BAR_H, active ? theme->selected : theme->panel);
-    gui_fill(c, 0, TITLE_BAR_H - 1, w->w, 1, theme->panel_border);
-    icon_draw(c, w->icon, 10, 9, 22);
-    gui_text_bold(c, 42, 12, w->title, active ? theme->text : theme->text_dim, 1);
+    // The window in front has a frosted glass title bar; the others are plain.
+    if (active && glass.pixels != NULL) gui_blit_part(c, 0, 0, w->w, TITLE_BAR_H, &glass, w->x, w->y, 0, 255);
+    else gui_fill(c, 0, 0, w->w, TITLE_BAR_H, theme->panel);
+    icon_draw(c, w->icon, 12, 9, 22);
+    gui_text_bold(c, 44, 12, w->title, active ? theme->text : theme->text_dim, 1);
 
     // Minimize, maximize and close buttons (the last three items).
     for (int i = count - TITLE_ITEMS; i < count; i++) {
@@ -332,27 +353,26 @@ static void draw_title_bar(struct window *w, bool active, struct gui_item *items
         bool hover = hovered_window_item == i;
         bool focused = active && zone == ZONE_WINDOW && w->focus == i;
         bool is_close = ACTION_KIND(b->action) == A_CLOSE;
-        if (hover || focused) {
-            gui_fill(c, b->x, b->y, b->w, b->h, is_close ? 0xC42B1C : theme->hover);
-        }
-        uint32_t mark = (hover && is_close) ? 0xFFFFFF : theme->text;
+        int lit = glide(0xB0000u + (uint32_t)b->action, hover || focused ? 255 : 0);
+        if (lit > 0) gui_fill_alpha(c, b->x, b->y, b->w, b->h, is_close ? 0xC42B1C : theme->text, is_close ? lit : lit * 28 / 255);
+        uint32_t mark = is_close ? gui_blend(theme->text, 0xFFFFFF, lit) : theme->text;
         int mx = b->x + b->w / 2, my = b->h / 2;
         if (is_close) {
-            gui_line(c, mx - 6, my - 6, mx + 6, my + 6, 2, mark);
-            gui_line(c, mx + 6, my - 6, mx - 6, my + 6, 2, mark);
+            gui_line(c, mx - 5, my - 5, mx + 5, my + 5, 1, mark);
+            gui_line(c, mx + 5, my - 5, mx - 5, my + 5, 1, mark);
         } else if (ACTION_KIND(b->action) == A_MAXIMIZE) {
             uint32_t m = b->disabled ? theme->text_dim : mark;
             if (w->snap == SNAP_NONE) {
-                gui_frame(c, mx - 6, my - 6, 12, 12, 2, m);
+                gui_outline(c, mx - 5, my - 5, 11, 11, 2, 1, m);
             } else {   // two overlapping squares: "restore"
-                gui_frame(c, mx - 6, my - 3, 9, 9, 2, m);
-                gui_fill(c, mx - 3, my - 7, 10, 2, m);
-                gui_fill(c, mx + 5, my - 7, 2, 9, m);
+                gui_outline(c, mx - 5, my - 3, 9, 9, 2, 1, m);
+                gui_fill(c, mx - 2, my - 6, 7, 1, m);
+                gui_fill(c, mx + 5, my - 5, 1, 7, m);
             }
         } else {
-            gui_fill(c, mx - 7, my, 14, 2, mark);
+            gui_fill(c, mx - 5, my, 11, 1, mark);
         }
-        if (focused) gui_frame(c, b->x + 2, b->y + 2, b->w - 4, b->h - 4, 2, theme->accent);
+        if (focused) gui_outline(c, b->x + 2, b->y + 2, b->w - 4, b->h - 4, 6, 2, theme->accent);
     }
 }
 
@@ -374,7 +394,9 @@ static void render_window(struct window *w, bool active) {
     for (int i = 0; i < own; i++) items[i].y += TITLE_BAR_H;
 
     draw_title_bar(w, active, items, count);
-    gui_frame(&w->canvas, 0, 0, w->w, w->h, 1, active ? theme->accent2 : theme->panel_border);
+    if (w->snap == SNAP_NONE) {
+        gui_outline(&w->canvas, 0, 0, w->w, w->h, CORNER, 1, active ? gui_blend(theme->panel_border, theme->text, 46) : theme->panel_border);
+    }
 }
 
 // Where the window's taskbar button is, for the minimize animation.
@@ -414,8 +436,9 @@ void windows_draw(void) {
         render_window(w, w == top);
 
         if (w->anim == ANIM_NONE) {
-            gui_shadow(&screen, w->x, w->y, w->w, w->h, 14);
-            gui_blit(&screen, w->x, w->y, &w->canvas);
+            // The window in front floats a little higher, so its shadow is bigger.
+            if (w->snap != SNAP_MAXIMIZED) gui_shadow(&screen, w->x, w->y, w->w, w->h, 14 + glide(0xB9000u + w->kind, w == top ? 255 : 0) * 18 / 255);
+            gui_blit_rounded(&screen, w->x, w->y, w->w, w->h, &w->canvas, corner_of(w), 255);
             continue;
         }
 
@@ -445,7 +468,7 @@ void windows_draw(void) {
             y = w->y + (ty - height / 2 - w->y) * amount / 1000;
             alpha = 255 - amount * 200 / 1000;
         }
-        gui_blit_scaled(&screen, x, y, width, height, &w->canvas, alpha);
+        gui_blit_rounded(&screen, x, y, width, height, &w->canvas, corner_of(w), alpha);
     }
     hovered_window_item = -1;
 }

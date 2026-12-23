@@ -116,12 +116,14 @@ static void paint_sky_and_clouds(const struct palette *p, int strength) {
             small_pixels[y * small_w + x] = color;
         }
     }
-    // Double it up to full size.
+    // Double it up to full size, blending between neighbours so it stays soft.
     for (int y = 0; y < wall.height; y++) {
         const uint32_t *source = small_pixels + (y / 2) * small_w;
+        const uint32_t *below = y / 2 + 1 < small_h && y % 2 ? source + small_w : source;
         uint32_t *dest = wall.pixels + (size_t)y * wall.width;
         for (int x = 0; x < wall.width; x++) {
-            dest[x] = source[x / 2];
+            int here = x / 2, next = x % 2 && here + 1 < small_w ? here + 1 : here;
+            dest[x] = mix(mix(source[here], source[next], 128), mix(below[here], below[next], 128), 128);
         }
     }
 }
@@ -137,7 +139,7 @@ static void paint_stars(const struct palette *p, int count) {
         int brightness = 60 + (int)((seed >> 8) % 196);
         uint32_t *pixel = &wall.pixels[(size_t)y * wall.width + x];
         *pixel = mix(*pixel, p->star, brightness);
-        if (brightness > 235) {
+        if (brightness > 246) {
             // A bright star gets a little cross-shaped sparkle.
             for (int d = 1; d <= 3; d++) {
                 int fade = brightness * (4 - d) / 5;
@@ -179,12 +181,80 @@ static void paint_planet(const struct palette *p, int cx, int cy, int radius) {
             int edge_dark = distance2 * 90 / (radius * radius);
             int markings = (cloud(x * 2, y * 4, 51) - 128) / 3;  // stripy surface
             int shade = clamp255(light - edge_dark + markings + 40);
-            *pixel = mix(p->planet_dark, p->planet_light, shade);
+            uint32_t surface = mix(p->planet_dark, p->planet_light, shade);
+            // The very edge is part planet, part glow, so it's smooth.
+            int cover = (radius * radius - distance2) * 128 / radius;
+            *pixel = cover >= 255 ? surface : mix(mix(*pixel, p->planet_glow, 110), surface, cover);
         }
     }
 }
 
-void wallpaper_build(enum wallpaper_kind kind, bool light) {
+// ---- Frosted glass ----
+//
+// The taskbar, the launcher and title bars are see-through, like frosted glass:
+// you can see the wallpaper's colours through them, but blurred. We keep a whole
+// blurred, tinted copy of the wallpaper, and cut pieces out of it.
+
+#define GLASS_SHRINK 16
+#define GLASS_BLUR 3
+
+struct gui_canvas glass;
+
+static void make_glass(void) {
+    static uint32_t *tiny, *spare;
+    int w = (wall.width + GLASS_SHRINK - 1) / GLASS_SHRINK, h = (wall.height + GLASS_SHRINK - 1) / GLASS_SHRINK;
+    if (glass.pixels == NULL) {
+        glass.pixels = areos_more_memory((size_t)wall.width * (size_t)wall.height * 4);
+        tiny = areos_more_memory((size_t)w * (size_t)h * 4);
+        spare = areos_more_memory((size_t)w * (size_t)h * 4);
+        if (tiny == NULL || spare == NULL) glass.pixels = NULL;
+    }
+    if (glass.pixels == NULL) return;
+    glass.width = wall.width;
+    glass.height = wall.height;
+    // Shrink...
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint32_t r = 0, g = 0, b = 0, n = 0;
+            for (int v = y * GLASS_SHRINK; v < (y + 1) * GLASS_SHRINK && v < wall.height; v += 2) {
+                for (int u = x * GLASS_SHRINK; u < (x + 1) * GLASS_SHRINK && u < wall.width; u += 2) {
+                    uint32_t p = wall.pixels[(size_t)v * (size_t)wall.width + (size_t)u];
+                    r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; n++;
+                }
+            }
+            tiny[y * w + x] = r / n << 16 | g / n << 8 | b / n;
+        }
+    }
+    // ...blur, across and then down...
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                uint32_t r = 0, g = 0, b = 0, n = 0;
+                for (int k = -GLASS_BLUR; k <= GLASS_BLUR; k++) {
+                    int u = pass == 0 ? x + k : x, v = pass == 0 ? y : y + k;
+                    if (u < 0 || v < 0 || u >= w || v >= h) continue;
+                    uint32_t p = tiny[v * w + u];
+                    r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; n++;
+                }
+                spare[y * w + x] = r / n << 16 | g / n << 8 | b / n;
+            }
+        }
+        uint32_t *swap = tiny; tiny = spare; spare = swap;
+    }
+    // ...and stretch it back out, tinted with the panel colour.
+    for (int y = 0; y < glass.height; y++) {
+        int row = y / GLASS_SHRINK, down = y % GLASS_SHRINK * 255 / GLASS_SHRINK, below = row + 1 < h ? row + 1 : row;
+        uint32_t *dest = glass.pixels + (size_t)y * (size_t)glass.width;
+        for (int x = 0; x < glass.width; x++) {
+            int col = x / GLASS_SHRINK, along = x % GLASS_SHRINK * 255 / GLASS_SHRINK, next = col + 1 < w ? col + 1 : col;
+            uint32_t p = mix(mix(tiny[row * w + col], tiny[row * w + next], along),
+                             mix(tiny[below * w + col], tiny[below * w + next], along), down);
+            dest[x] = mix(p, theme->panel, 176);
+        }
+    }
+}
+
+static void paint_wallpaper(enum wallpaper_kind kind, bool light) {
     if (wall.pixels == NULL || small_pixels == NULL) {
         return;
     }
@@ -192,16 +262,26 @@ void wallpaper_build(enum wallpaper_kind kind, bool light) {
     switch (kind) {
     case WALLPAPER_NEBULA:
         paint_sky_and_clouds(p, p->cloud_strength);
-        paint_stars(p, 900);
+        paint_stars(p, 620);
         paint_planet(p, wall.width - 210, wall.height - TASKBAR_H - 150, 90);
         break;
     case WALLPAPER_PLANET:
         paint_sky_and_clouds(p, p->cloud_strength / 3);
-        paint_stars(p, 600);
+        paint_stars(p, 480);
         paint_planet(p, wall.width * 2 / 3, wall.height * 3 / 4, wall.height / 2);
         break;
     case WALLPAPER_PLAIN:
         paint_sky_and_clouds(p, 0);
         break;
     }
+}
+
+void wallpaper_build(enum wallpaper_kind kind, bool light) {
+    paint_wallpaper(kind, light);
+    if (wall.pixels != NULL) make_glass();
+}
+
+void glass_draw(struct gui_canvas *c, int x, int y, int w, int h, int radius, int alpha) {
+    if (glass.pixels == NULL) gui_rounded_alpha(c, x, y, w, h, radius, theme->panel, alpha);
+    else gui_blit_part(c, x, y, w, h, &glass, x, y, radius, alpha);
 }

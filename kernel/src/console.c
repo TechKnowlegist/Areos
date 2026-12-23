@@ -132,6 +132,12 @@ void console_clear(void) {
     cursor_row = 0;
 }
 
+void console_start_over(void) {
+    fill_rect(0, 0, screen->width, screen->height, COLOR_BACKGROUND);
+    cursor_col = 0;
+    cursor_row = 0;
+}
+
 void console_set_color(uint32_t color) {
     text_color = color;
 }

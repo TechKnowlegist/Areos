@@ -26,6 +26,7 @@ int slider_click = -1;
 int slider_step = 0;
 bool detailed = true;
 bool dirty = true;
+bool slider_held = false;
 int mouse_x, mouse_y;
 char user_name[33];
 uint64_t now_ms;
@@ -45,9 +46,11 @@ static int taskbar_focus = 0;
 static int start_focus = 0;
 static int quick_focus = 0;
 static enum zone zone_before_start = ZONE_DESKTOP;
+static enum zone zone_before_menu = ZONE_DESKTOP;
+static int menu_focus = 0;
 
 // What the mouse is over (so it's only described when it changes).
-enum area { AREA_NONE, AREA_DESKTOP, AREA_TASKBAR, AREA_START, AREA_WINDOW, AREA_QUICK };
+enum area { AREA_NONE, AREA_DESKTOP, AREA_TASKBAR, AREA_START, AREA_WINDOW, AREA_QUICK, AREA_MENU };
 static enum area hover_area = AREA_NONE;
 static int hover_index = -1;
 static enum window_kind hover_window = WIN_SETTINGS;
@@ -56,6 +59,9 @@ static uint8_t mouse_buttons = 0;
 static bool pointer_moved = false;
 static struct window *dragging = NULL;
 static int drag_dx, drag_dy;
+static struct window *resizing = NULL;   // being made bigger or smaller by its edges
+static int resizing_edges = 0;
+static int pointer_shape = POINTER_ARROW;
 static struct window *drawing = NULL;    // the mouse button is held on this window's canvas
 static uint64_t last_click_ms = 0;
 static int last_click_icon = -1;
@@ -186,6 +192,12 @@ void apply_wallpaper(int kind) {
     request_redraw();
 }
 
+void apply_motion(bool on) {
+    motion_on = on;
+    areos_setting_set(AREOS_SETTING_STILL, on ? 0 : 1);
+    request_redraw();
+}
+
 void apply_detailed(bool on) {
     detailed = on;
     areos_setting_set(AREOS_SETTING_VERBOSITY, on ? 0 : 1);
@@ -208,6 +220,7 @@ static void load_settings(void) {
     mouse_size = pointer <= 2 ? (int)pointer : 0;
     clock_24h = areos_setting_get(AREOS_SETTING_CLOCK_24H) == 1;
     detailed = areos_setting_get(AREOS_SETTING_VERBOSITY) == 0;
+    motion_on = areos_setting_get(AREOS_SETTING_STILL) == 0;
     uint64_t wall = areos_setting_get(AREOS_SETTING_WALLPAPER);
     wallpaper_choice = wall <= WALLPAPER_PLAIN ? (int)wall : WALLPAPER_NEBULA;
     for (int i = 0; i < 4; i++) {
@@ -246,9 +259,9 @@ static void load_launchables(void) {
         int length = text_length(label);
         if (length > 4 && text_equal(label + length - 4, ".arx")) label[length - 4] = '\0';
         if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 'a' + 'A');
-        // The test programs stay in the launcher, off the desktop.
-        bool test = text_equal(file, "jstest.arx") || text_equal(file, "oops.arx");
-        add_launchable(label, icon_for_app(label), LAUNCH_APP, i, file, !test);
+        // The test programs are for the command line.
+        if (text_equal(file, "jstest.arx") || text_equal(file, "oops.arx")) continue;
+        add_launchable(label, icon_for_app(label), LAUNCH_APP, i, file, true);
     }
     add_launchable("Settings", ICON_SETTINGS, LAUNCH_WINDOW, WIN_SETTINGS, "", true);
     add_launchable("About AREOS", ICON_ABOUT, LAUNCH_WINDOW, WIN_ABOUT, "", false);
@@ -263,6 +276,7 @@ static int zone_items(enum zone z, struct gui_item *items, int max) {
     case ZONE_TASKBAR: return taskbar_items(items, max);
     case ZONE_START:   return start_items(items, max);
     case ZONE_QUICK:   return quick_items(items, max);
+    case ZONE_MENU:    return menu_items(items, max);
     case ZONE_WINDOW: {
         struct window *w = window_top();
         return w != NULL ? window_items(w, items, max) : 0;
@@ -277,6 +291,7 @@ static int *zone_focus(enum zone z) {
     case ZONE_TASKBAR: return &taskbar_focus;
     case ZONE_START:   return &start_focus;
     case ZONE_QUICK:   return &quick_focus;
+    case ZONE_MENU:    return &menu_focus;
     case ZONE_WINDOW: {
         struct window *w = window_top();
         return w != NULL ? &w->focus : &desktop_focus;
@@ -306,6 +321,7 @@ static void announce_zone_name(void) {
     case ZONE_TASKBAR: gui_announce("Taskbar."); break;
     case ZONE_START:   gui_announce("AREOS launcher."); break;
     case ZONE_QUICK:   gui_announce("Quick settings."); break;
+    case ZONE_MENU:    gui_announce("Menu."); break;
     case ZONE_WINDOW: {
         struct window *w = window_top();
         gui_line_start();
@@ -368,6 +384,7 @@ static void announce_help(void) {
                  "Escape closes the launcher, quick settings or the front window. "
                  "Alt+Shift with Left or Right snaps the window to half the screen, Up maximizes it, Down restores or minimizes it. "
                  "Alt+L, Alt+R and Alt+M do the same from the terminal. "
+                 "Shift+F10 opens the menu for whatever you're on, like a right click. Ctrl+Alt+L locks the screen. "
                  "F2 says where you are. Typing a letter jumps to the next item starting with it. "
                  "Ctrl stops the voice talking, and Ctrl+Alt+S turns the voice off or on.");
 }
@@ -463,9 +480,25 @@ static void focus_after_window_change(void) {
 
 static void choose_action(int action) {
     int index = ACTION_INDEX(action);
+    if (menu_is_open()) {
+        menu_close();
+        zone = zone_before_menu;
+    }
     switch (ACTION_KIND(action)) {
     case A_LAUNCH:
         launch(index);
+        break;
+    case A_SEARCH: {
+        int best = start_best();
+        if (best >= 0) launch(best);
+        else announce_focus();
+        break;
+    }
+    case A_SETTINGS_PAGE:
+        settings_show_page(index);
+        break;
+    case A_LOCK:
+        lock_screen();
         break;
     case A_START_BUTTON:
         if (start_is_open()) {
@@ -662,6 +695,10 @@ static void window_command(int direction) {
     request_redraw();
 }
 
+static void open_menu_from_keyboard(void);
+
+static int draw_ms;
+
 static void handle_key(struct areos_key_event *e) {
     if (e->key == AREOS_KEY_SHIFT) {
         shift_held = e->pressed;
@@ -679,6 +716,18 @@ static void handle_key(struct areos_key_event *e) {
 
     // Alt+Space opens or closes the AREOS launcher (like F3 or the Windows key);
     // Alt+Q opens quick settings.
+    if (alt_held && ctrl_held && e->key == 'l') { lock_screen(); return; }
+    if (menu_is_open()) {
+        if (e->key == AREOS_KEY_ESCAPE || e->key == AREOS_KEY_LEFT) {
+            menu_close();
+            set_zone(zone_before_menu, true);
+            return;
+        }
+        zone = ZONE_MENU;
+    } else if (shift_held && e->key == AREOS_KEY_F1 + 9) {
+        open_menu_from_keyboard();
+        return;
+    }
     if (alt_held && e->key == ' ') { choose_action(ACTION(A_START_BUTTON, 0)); return; }
     if (alt_held && e->key == 'q') { choose_action(ACTION(A_QUICK_BUTTON, 0)); return; }
 
@@ -693,6 +742,16 @@ static void handle_key(struct areos_key_event *e) {
     if (alt_held && e->key == 'm') { window_command(4); return; }
 
     // Keys that work everywhere.
+    if (e->key == AREOS_KEY_F1 + 11) {       // how fast is this computer drawing?
+        gui_line_start();
+        gui_line_add("Drawing the screen takes ");
+        gui_line_add_number(draw_ms / 100);
+        gui_line_add(" point ");
+        gui_line_add_number(draw_ms / 10 % 10);
+        gui_line_add(" milliseconds.");
+        gui_line_say();
+        return;
+    }
     if (e->key == AREOS_KEY_F1) { announce_help(); return; }
     if (e->key == AREOS_KEY_F1 + 1) { announce_where(); return; }
     if (e->key == AREOS_KEY_F1 + 2 || e->key == AREOS_KEY_SUPER) { choose_action(ACTION(A_START_BUTTON, 0)); return; }
@@ -709,6 +768,26 @@ static void handle_key(struct areos_key_event *e) {
         int count = window_items(w, items, 48);
         if (w->focus < count - TITLE_ITEMS && window_app_for(w->kind)->key(e, items, count, &w->focus)) {
             request_redraw();
+            return;
+        }
+    }
+
+    // In the launcher, typing searches, and Up and Down move a whole row.
+    if (zone == ZONE_START) {
+        if (e->key == AREOS_KEY_BACKSPACE || (e->character > ' ' && e->character <= '~') || (e->key == AREOS_KEY_SPACE && start_focus == 0)) {
+            start_focus = 0;
+            start_type(e);
+            return;
+        }
+        if (e->key == AREOS_KEY_DOWN || e->key == AREOS_KEY_UP) {
+            struct gui_item items[48];
+            int end = start_items(items, 48) - 3;        // the apps are 1 to end - 1, then Lock, Restart, Turn off
+            bool down = e->key == AREOS_KEY_DOWN;
+            int to = start_focus + (down ? START_COLUMNS : -START_COLUMNS);
+            if (start_focus == 0) to = down ? 1 : end;
+            else if (start_focus < end) to = to >= end ? end : (to < 1 ? 0 : to);
+            else to = down ? 0 : end - 1;
+            move_focus(to - start_focus);
             return;
         }
     }
@@ -793,10 +872,18 @@ static int item_at(struct gui_item *items, int count, int x, int y) {
 }
 
 // Work out what's under the mouse: which area, which item, and its name.
+static enum gui_role hover_role = GUI_ROLE_BUTTON;     // of whatever hit_test found
 static enum area hit_test(int *index, const char **name, enum window_kind *which) {
     static struct gui_item items[48];
     *index = -1;
     *name = NULL;
+    hover_role = GUI_ROLE_BUTTON;
+    if (menu_contains(mouse_x, mouse_y)) {
+        int count = menu_items(items, 48);
+        *index = item_at(items, count, mouse_x, mouse_y);
+        if (*index >= 0) *name = items[*index].name;
+        return AREA_MENU;
+    }
     if (start_contains(mouse_x, mouse_y)) {
         int count = start_items(items, 48);
         *index = item_at(items, count, mouse_x, mouse_y);
@@ -814,6 +901,7 @@ static enum area hit_test(int *index, const char **name, enum window_kind *which
         int count = window_items(w, items, 48);
         *index = item_at(items, count, mouse_x - w->x, mouse_y - w->y);
         *which = w->kind;
+        if (*index >= 0) hover_role = items[*index].role;
         if (*index >= 0) *name = items[*index].name;
         else if (window_title_at(w, mouse_x, mouse_y)) *name = w->title;
         return AREA_WINDOW;
@@ -830,11 +918,30 @@ static enum area hit_test(int *index, const char **name, enum window_kind *which
     return AREA_DESKTOP;
 }
 
+static int pointer_for_edges(int edges) {
+    bool sideways = edges & (EDGE_LEFT | EDGE_RIGHT), up_down = edges & (EDGE_TOP | EDGE_BOTTOM);
+    if (sideways && up_down) {
+        return edges == (EDGE_LEFT | EDGE_TOP) || edges == (EDGE_RIGHT | EDGE_BOTTOM) ? POINTER_DOWNHILL : POINTER_UPHILL;
+    }
+    return sideways ? POINTER_SIDEWAYS : POINTER_UP_DOWN;
+}
+
+// The pointer's shape says what a click would do here.
+static void choose_pointer(enum area area, int index) {
+    int edges = 0;
+    if (area != AREA_MENU && area != AREA_START && area != AREA_QUICK) window_edge_at(mouse_x, mouse_y, &edges);
+    pointer_shape = POINTER_ARROW;
+    if (edges != 0) pointer_shape = pointer_for_edges(edges);
+    else if (area == AREA_WINDOW && index >= 0 && hover_role == GUI_ROLE_CANVAS) pointer_shape = POINTER_CROSS;
+    else if (area == AREA_WINDOW && index >= 0 && hover_role == GUI_ROLE_TEXT_FIELD) pointer_shape = POINTER_TEXT;
+}
+
 static void describe_hover(void) {
     int index;
     const char *name;
     enum window_kind which = WIN_SETTINGS;
     enum area area = hit_test(&index, &name, &which);
+    choose_pointer(area, index);
     if (area == hover_area && index == hover_index && (area != AREA_WINDOW || which == hover_window)) return;
     hover_area = area;
     hover_index = index;
@@ -862,6 +969,121 @@ static struct window *last_title_window = NULL;
 static uint64_t last_title_ms = 0;
 static bool drag_from_snap = false;
 
+// ---- Right-click menus ----
+
+static void show_menu(const struct menu_entry *list, int n, int x, int y) {
+    if (n <= 0) return;
+    if (zone != ZONE_MENU) zone_before_menu = zone;
+    menu_open(list, n, x, y);
+    menu_focus = 0;
+    set_zone(ZONE_MENU, true);
+}
+
+static void window_menu(struct window *w, int x, int y) {
+    bool can = window_app_for(w->kind)->resizable;
+    struct menu_entry list[] = {
+        { w->minimized ? "Restore" : "Minimize", w->minimized ? ACTION(A_TASKBAR_WINDOW, w->kind) : ACTION(A_MINIMIZE, w->kind), false },
+        { w->snap == SNAP_NONE ? "Maximize" : "Normal size", ACTION(A_MAXIMIZE, w->kind), !can || w->minimized },
+        { "Close", ACTION(A_CLOSE, w->kind), false },
+    };
+    show_menu(list, 3, x, y);
+}
+
+static void desktop_menu(int x, int y) {
+    static const struct menu_entry list[] = {
+        { "Change the wallpaper", ACTION(A_SETTINGS_PAGE, 1), false },
+        { "Sound settings", ACTION(A_SETTINGS_PAGE, 2), false },
+        { "Accessibility settings", ACTION(A_SETTINGS_PAGE, 3), false },
+        { "Lock the screen", ACTION(A_LOCK, 0), false },
+        { "About AREOS", ACTION(A_SETTINGS_PAGE, 5), false },
+    };
+    show_menu(list, 5, x, y);
+}
+
+static void icon_menu(int launchable, int x, int y) {
+    struct menu_entry list[] = { { "Open", ACTION(A_LAUNCH, launchable), false } };
+    show_menu(list, 1, x, y);
+}
+
+static void app_menu(struct window *w, int x, int y, int at_x, int at_y) {
+    const struct window_app *app = window_app_for(w->kind);
+    struct menu_entry list[MENU_MOST];
+    window_context(w);
+    int n = app->menu != NULL ? app->menu(list, at_x, at_y) : 0;
+    if (n > 0) show_menu(list, n, x, y);
+    else window_menu(w, x, y);
+}
+
+static void handle_right_click(void) {
+    int index;
+    const char *name;
+    enum window_kind which = WIN_SETTINGS;
+    if (menu_is_open()) { menu_close(); zone = zone_before_menu; }
+    enum area area = hit_test(&index, &name, &which);
+    struct gui_item items[48];
+    if (area == AREA_DESKTOP) {
+        if (start_is_open()) start_close();
+        if (quick_is_open()) quick_close();
+        zone = ZONE_DESKTOP;
+        if (index < 0) { desktop_menu(mouse_x, mouse_y); return; }
+        desktop_items(items, 48);
+        desktop_focus = index;
+        icon_menu(ACTION_INDEX(items[index].action), mouse_x, mouse_y);
+    } else if (area == AREA_TASKBAR && index >= 0) {
+        taskbar_items(items, 48);
+        if (ACTION_KIND(items[index].action) == A_TASKBAR_WINDOW) {
+            taskbar_focus = index;
+            zone = ZONE_TASKBAR;
+            window_menu(&windows[ACTION_INDEX(items[index].action)], mouse_x, mouse_y);
+        }
+    } else if (area == AREA_WINDOW) {
+        struct window *w = &windows[which];
+        if (window_top() != w) window_focus(which);
+        zone = ZONE_WINDOW;
+        if (window_title_at(w, mouse_x, mouse_y)) window_menu(w, mouse_x, mouse_y);
+        else app_menu(w, mouse_x, mouse_y, mouse_x - w->x, mouse_y - w->y - TITLE_BAR_H);
+    }
+}
+
+// Shift+F10: the same menus, for whatever the keyboard is on.
+static void open_menu_from_keyboard(void) {
+    struct gui_item items[48];
+    int count = zone_items(zone, items, 48), focus = *zone_focus(zone);
+    if (focus < 0 || focus >= count) return;
+    int x = items[focus].x + 30, y = items[focus].y + 30;
+    if (zone == ZONE_DESKTOP) icon_menu(ACTION_INDEX(items[focus].action), x, y);
+    else if (zone == ZONE_TASKBAR && ACTION_KIND(items[focus].action) == A_TASKBAR_WINDOW) window_menu(&windows[ACTION_INDEX(items[focus].action)], x, y);
+    else if (zone == ZONE_WINDOW && window_top() != NULL) app_menu(window_top(), window_top()->x + x, window_top()->y + y, -1, -1);
+    else gui_announce("There's no menu here.");
+}
+
+// ---- Dragging sliders ----
+
+// Move the slider being dragged to where the mouse is.
+static void slide(bool let_go) {
+    static int last = -1;
+    struct gui_item items[48];
+    int count = zone_items(zone, items, 48), focus = *zone_focus(zone);
+    if (focus < 0 || focus >= count || items[focus].role != GUI_ROLE_SLIDER) { slider_held = false; return; }
+    struct gui_item *it = &items[focus];
+    int x = mouse_x - it->x - (zone == ZONE_WINDOW && window_top() != NULL ? window_top()->x : 0);
+    int at = it->w > 20 ? (x - 10) * 1000 / (it->w - 20) : 0;
+    slider_click = at < 0 ? 0 : (at > 1000 ? 1000 : at);
+    if (slider_click != last) {
+        last = slider_click;
+        if (zone == ZONE_QUICK) quick_choose(ACTION_INDEX(it->action));
+        else if (window_top() != NULL) window_app_for(window_top()->kind)->choose(ACTION_INDEX(it->action));
+    }
+    slider_click = -1;
+    if (let_go) {
+        last = -1;
+        slider_held = false;
+        count = zone_items(zone, items, 48);
+        announce_item(items, count, focus);
+    }
+    request_redraw();
+}
+
 static void handle_click(void) {
     int index;
     const char *name;
@@ -870,6 +1092,25 @@ static void handle_click(void) {
     // Clicking outside an open launcher or quick settings just closes it
     // (unless it's on the taskbar button that opens it: that toggles it).
     bool on_taskbar = mouse_y >= screen.height - TASKBAR_H;
+    if (menu_is_open()) {
+        struct gui_item items[MENU_MOST];
+        int n = menu_items(items, MENU_MOST), at = item_at(items, n, mouse_x, mouse_y);
+        if (at >= 0 && items[at].disabled) return;
+        int action = at >= 0 ? items[at].action : 0;
+        menu_close();
+        zone = zone_before_menu;
+        if (at >= 0) choose_action(action);
+        return;
+    }
+    if (!start_contains(mouse_x, mouse_y) && !quick_contains(mouse_x, mouse_y)) {
+        struct window *edge = window_edge_at(mouse_x, mouse_y, &resizing_edges);
+        if (edge != NULL) {
+            if (window_top() != edge) window_focus(edge->kind);
+            zone = ZONE_WINDOW;
+            resizing = edge;
+            return;
+        }
+    }
     if (start_is_open() && !start_contains(mouse_x, mouse_y) && !(on_taskbar && mouse_x < 60)) {
         start_close();
         set_zone(zone_before_start, false);
@@ -898,10 +1139,11 @@ static void handle_click(void) {
             quick_focus = index;
             zone = ZONE_QUICK;
             if (items[index].role == GUI_ROLE_SLIDER) {
-                slider_click = (mouse_x - items[index].x) * 1000 / (items[index].w > 0 ? items[index].w : 1);
+                slider_held = true;
+                slide(false);
+                break;
             }
             choose_action(items[index].action);
-            slider_click = -1;
             (void)count;
         }
         break;
@@ -937,14 +1179,14 @@ static void handle_click(void) {
                 announce_item(items, count, index);
             } else {
                 if (items[index].role == GUI_ROLE_SLIDER) {
-                    int local_x = mouse_x - w->x - items[index].x;
-                    slider_click = local_x * 1000 / (items[index].w > 0 ? items[index].w : 1);
+                    slider_held = true;
+                    slide(false);
+                    break;
                 }
                 click_x = mouse_x - w->x;
                 click_y = mouse_y - w->y - TITLE_BAR_H;
                 if (items[index].role == GUI_ROLE_CANVAS) drawing = w;
                 choose_action(items[index].action);
-                slider_click = -1;
                 click_x = click_y = -1;
             }
         }
@@ -996,11 +1238,33 @@ static void handle_mouse(struct areos_mouse_event *e) {
 
     bool left = (e->buttons & AREOS_MOUSE_LEFT) != 0;
     bool was_left = (mouse_buttons & AREOS_MOUSE_LEFT) != 0;
+    bool right_pressed = (e->buttons & AREOS_MOUSE_RIGHT) != 0 && (mouse_buttons & AREOS_MOUSE_RIGHT) == 0;
     mouse_buttons = e->buttons;
+
+    if (lock_active()) {
+        pointer_shape = POINTER_ARROW;
+        lock_mouse_move();
+        if (left && !was_left) lock_click();
+        return;
+    }
 
     if (setup_active()) {
         setup_mouse_move();
         if (left && !was_left) { setup_click(); request_redraw(); }
+        return;
+    }
+    if (slider_held) { slide(!left); return; }
+    if (resizing != NULL) {
+        if (left) { window_drag_edge(resizing, resizing_edges, mouse_x, mouse_y); return; }
+        gui_line_start();
+        gui_line_add(resizing->title);
+        gui_line_add(" is now ");
+        gui_line_add_number(resizing->w);
+        gui_line_add(" by ");
+        gui_line_add_number(resizing->h);
+        gui_line_add(".");
+        gui_line_say();
+        resizing = NULL;
         return;
     }
     if (drawing != NULL) {
@@ -1039,67 +1303,80 @@ static void handle_mouse(struct areos_mouse_event *e) {
         return;
     }
     describe_hover();
-    if (left && !was_left) handle_click();
+    if (e->wheel != 0 && !menu_is_open()) {
+        struct window *w = window_at(mouse_x, mouse_y);
+        if (w != NULL && window_app_for(w->kind)->scroll != NULL) {
+            window_context(w);
+            window_app_for(w->kind)->scroll(e->wheel * 3);
+            request_redraw();
+        }
+    }
+    if (right_pressed) handle_right_click();
+    else if (left && !was_left) handle_click();
 }
 
 // ---- Drawing ----
 
-// The arrow pointer: '#' outline, '.' fill.
-static const char *pointer_rows[] = {
-    "#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#", "#.......#",
-    "#........#", "#.....####", "#..#..#", "#.# #..#", "##  #..#", "#    #..#", "      ##",
-};
-
 // What was on the picture before the pointer was drawn over it, so the pointer
 // can move without everything else being drawn again.
-#define POINTER_MOST 64
+#define POINTER_MOST 72
 static uint32_t under[POINTER_MOST * POINTER_MOST];
 static int under_x = -1, under_y;
 
 static void copy_under(bool put_back) {
-    for (int y = 0; y < POINTER_MOST && under_y + y < screen.height; y++) {
-        uint32_t *row = screen.pixels + (size_t)(under_y + y) * (size_t)screen.width + under_x;
-        for (int x = 0; x < POINTER_MOST && under_x + x < screen.width; x++) {
-            if (put_back) row[x] = under[y * POINTER_MOST + x];
-            else under[y * POINTER_MOST + x] = row[x];
+    for (int y = 0; y < POINTER_MOST; y++) {
+        if (under_y + y < 0 || under_y + y >= screen.height) continue;
+        for (int x = 0; x < POINTER_MOST; x++) {
+            if (under_x + x < 0 || under_x + x >= screen.width) continue;
+            uint32_t *dot = screen.pixels + (size_t)(under_y + y) * (size_t)screen.width + (size_t)(under_x + x);
+            if (put_back) *dot = under[y * POINTER_MOST + x];
+            else under[y * POINTER_MOST + x] = *dot;
         }
     }
 }
 
 static void draw_pointer(void) {
-    int size = 2 + mouse_size;   // pixels per dot: normal 2, large 3, extra large 4
-    under_x = mouse_x;
-    under_y = mouse_y;
+    int size = mouse_size == 0 ? 34 : (mouse_size == 1 ? 50 : 68);
+    pointer_place(pointer_shape, size, &under_x, &under_y);
     copy_under(false);
-    for (int row = 0; row < 16; row++) {
-        for (int col = 0; pointer_rows[row][col] != '\0'; col++) {
-            char p = pointer_rows[row][col];
-            if (p == '#' || p == '.') {
-                gui_fill(&screen, mouse_x + col * size, mouse_y + row * size, size, size,
-                         p == '#' ? 0x000000 : 0xFFFFFF);
-            }
-        }
-    }
+    pointer_draw(&screen, pointer_shape, size);
 }
 
+// Everything except the pointer.
+static void draw_everything(void) {
+    if (lock_active()) { lock_draw(); return; }
+    if (setup_active()) { setup_draw(); return; }
+    wallpaper_draw(&screen);
+    shell_draw_desktop_icons(zone == ZONE_DESKTOP ? desktop_focus : -1,
+                             hover_area == AREA_DESKTOP ? hover_index : -1);
+    windows_draw();
+    shell_draw_taskbar(zone == ZONE_TASKBAR ? taskbar_focus : -1,
+                       hover_area == AREA_TASKBAR ? hover_index : -1);
+    shell_draw_start(zone == ZONE_START ? start_focus : -1,
+                     hover_area == AREA_START ? hover_index : -1);
+    shell_draw_quick(zone == ZONE_QUICK ? quick_focus : -1,
+                     hover_area == AREA_QUICK ? hover_index : -1);
+    menu_draw(zone == ZONE_MENU ? menu_focus : -1, hover_area == AREA_MENU ? hover_index : -1);
+    toast_draw();
+    lock_draw();      // sliding away, if it's just been unlocked
+}
+
+static int draw_ms;      // how long drawing takes, on average (F12 says)
+
 static void draw(void) {
-    if (setup_active()) {
-        setup_draw();
-    } else {
-        wallpaper_draw(&screen);
-        shell_draw_desktop_icons(zone == ZONE_DESKTOP ? desktop_focus : -1,
-                                 hover_area == AREA_DESKTOP ? hover_index : -1);
-        windows_draw();
-        shell_draw_taskbar(zone == ZONE_TASKBAR ? taskbar_focus : -1,
-                           hover_area == AREA_TASKBAR ? hover_index : -1);
-        shell_draw_start(zone == ZONE_START ? start_focus : -1,
-                         hover_area == AREA_START ? hover_index : -1);
-        shell_draw_quick(zone == ZONE_QUICK ? quick_focus : -1,
-                         hover_area == AREA_QUICK ? hover_index : -1);
-        toast_draw();
+    uint64_t began = areos_time_ms();
+    glide_frame();
+    draw_everything();
+    // Windows may have opened, closed or moved under a pointer that's holding still.
+    if (!lock_active() && !setup_active() && resizing == NULL && dragging == NULL && drawing == NULL) {
+        int index;
+        const char *name;
+        enum window_kind which;
+        choose_pointer(hit_test(&index, &name, &which), index);
     }
     draw_pointer();
     areos_graphics_draw(screen.pixels, (uint32_t)screen.width, (uint32_t)screen.height);
+    draw_ms = (draw_ms * 7 + (int)(areos_time_ms() - began) * 100) / 8;
 }
 
 // Only the pointer moved: put back what was under it, and draw it in its new place.
@@ -1171,21 +1448,37 @@ int main(void) {
     areos_speech_stop();
     load_settings();
     load_launchables();
+    ui_font_start();
     wallpaper_init(screen.width, screen.height);
     wallpaper_build((enum wallpaper_kind)wallpaper_choice, light_mode);
     ramfs_init();
     windows_init();
     shell_init();
 
-    if (areos_setting_get(AREOS_SETTING_SETUP_DONE)) desktop_enter(false);
-    else setup_begin();
+    char why[16];
+    areos_get_argument(why, sizeof(why));
+    bool starting_up = text_equal(why, "startup");       // or back from an app, or the command line
+    if (!areos_setting_get(AREOS_SETTING_SETUP_DONE)) setup_begin();
+    else if (starting_up) lock_screen();
+    else desktop_enter(false);
+    if (starting_up && motion_on) {
+        // Finish the start-up animation, opening onto whatever comes first.
+        struct gui_canvas ready = screen;
+        ready.pixels = areos_more_memory((size_t)width * height * 4);
+        if (ready.pixels != NULL) {
+            draw_everything();
+            gui_blit(&ready, 0, 0, &screen);
+            boot_finish(&ready);
+        }
+    }
 
     int last_minute = -1;
     while (running) {
         now_ms = areos_time_ms();
         struct areos_key_event key;
         while (running && areos_key_event(&key)) {
-            if (setup_active()) setup_key(&key);
+            if (lock_active()) lock_key(&key);
+            else if (setup_active()) setup_key(&key);
             else handle_key(&key);
         }
         struct areos_mouse_event mouse;
@@ -1199,8 +1492,11 @@ int main(void) {
             const struct window_app *app = window_app_for((enum window_kind)k);
             if (windows[k].open && app->tick != NULL) { window_context(&windows[k]); app->tick(); }
         }
-        bool animating = windows_animating() || start_animating() || quick_animating() || toast_active();
+        bool animating = windows_animating() || start_animating() || quick_animating() || toast_active()
+                      || menu_animating() || lock_animating() || glide_moving();
         int minute = areos_date_time().minute;
+        static bool blink = false;
+        if (blink != (now_ms % 1060 < 600)) { blink = !blink; request_redraw(); }     // the typing cursor
         if (minute != last_minute) {
             last_minute = minute;
             request_redraw();

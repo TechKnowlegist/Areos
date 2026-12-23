@@ -41,13 +41,23 @@ static void draw_char(struct gui_canvas *c, int x, int y, char ch, uint32_t colo
     }
 }
 
+// An app with better letters than the built-in 8x16 ones can plug them in here
+// (the desktop does: see desktop/ui_font.c).
+const struct gui_letters *gui_letters = NULL;
+
 void gui_text(struct gui_canvas *c, int x, int y, const char *text, uint32_t color, int scale) {
+    if (gui_letters != NULL) { gui_letters->draw(c, x, y, text, color, scale, false); return; }
     for (int i = 0; text[i] != '\0'; i++) {
         draw_char(c, x + i * FONT_WIDTH * scale, y, text[i], color, scale);
     }
 }
 
+int gui_text_bold_width(const char *text, int scale) {
+    return gui_letters != NULL ? gui_letters->width(text, scale, true) : gui_text_width(text, scale) + 1;
+}
+
 int gui_text_width(const char *text, int scale) {
+    if (gui_letters != NULL) return gui_letters->width(text, scale, false);
     int length = 0;
     while (text[length] != '\0') {
         length++;
@@ -65,40 +75,35 @@ void gui_text_centered(struct gui_canvas *c, int center_x, int y, const char *te
 
 int gui_text_wrapped(struct gui_canvas *c, int x, int y, int max_width, const char *text,
                      uint32_t color, int scale) {
-    int char_width = FONT_WIDTH * scale;
-    int line_height = FONT_HEIGHT * scale + scale * 2;
-    int max_chars = max_width / char_width;
-    if (max_chars < 1) {
-        max_chars = 1;
-    }
+    int line_height = FONT_HEIGHT * scale + scale * (gui_letters != NULL ? 5 : 2);
     int line_y = y;
-    int start = 0;
+    char line[256];
 
-    while (text[start] != '\0') {
+    while (*text != '\0') {
         // Take as many whole words as fit on this line.
-        int end = start, last_space = -1;
-        while (text[end] != '\0' && text[end] != '\n' && end - start < max_chars) {
-            if (text[end] == ' ') {
-                last_space = end;
-            }
-            end++;
+        int length = 0, fits = 0;
+        while (text[length] != '\0' && text[length] != '\n' && length < 255) {
+            line[length] = text[length];
+            length++;
+            line[length] = '\0';
+            bool word_end = text[length] == '\0' || text[length] == '\n' || text[length] == ' ';
+            if (!word_end) continue;
+            if (gui_text_width(line, scale) > max_width && fits > 0) break;
+            fits = length;
         }
-        if (text[end] != '\0' && text[end] != '\n' && text[end] != ' ' && last_space > start) {
-            end = last_space;  // don't split a word
-        }
-        for (int i = start; i < end; i++) {
-            draw_char(c, x + (i - start) * char_width, line_y, text[i], color, scale);
-        }
+        if (fits == 0) fits = length;   // one enormous word
+        line[fits] = '\0';
+        gui_text(c, x, line_y, line, color, scale);
         line_y += line_height;
-        start = end;
-        while (text[start] == ' ' || text[start] == '\n') {
-            start++;
-        }
+        text += fits;
+        while (*text == ' ') text++;
+        if (*text == '\n') text++;
     }
     return line_y - y;
 }
 
 void gui_text_bold(struct gui_canvas *c, int x, int y, const char *text, uint32_t color, int scale) {
+    if (gui_letters != NULL) { gui_letters->draw(c, x, y, text, color, scale, true); return; }
     gui_text(c, x, y, text, color, scale);
     gui_text(c, x + 1, y, text, color, scale);
 }
@@ -132,20 +137,51 @@ static int isqrt(int n) {
     return x;
 }
 
-// How far in from the edge row `row` of a rounded corner starts.
-static int corner_inset(int row, int radius) {
-    int dy = radius - row;
-    return radius - isqrt(radius * radius - dy * dy);
+// ---- Smooth edges ----
+//
+// A curved edge cuts through pixels. Instead of colouring each one fully or not
+// at all (which looks like a staircase), we work out how much of it is covered,
+// 0 to 255, and mix in that much colour.
+//
+// Positions here are in half pixels, so the middle of a pixel is an odd number.
+
+// How much of the pixel (dx2, dy2) half pixels from a circle's middle is inside it.
+static int cover_circle(int dx2, int dy2, int radius2) {
+    int distance = isqrt((dx2 * dx2 + dy2 * dy2) * 64);    // in 1/16 pixels
+    int inside = radius2 * 8 - distance + 8;
+    return inside <= 0 ? 0 : (inside >= 16 ? 255 : inside * 255 / 16);
+}
+
+// The same for a rounded box w x h, for the pixel (px, py) in it.
+static int cover_box(int px, int py, int w, int h, int radius) {
+    if (px < 0 || py < 0 || px >= w || py >= h) return 0;
+    int dx = px < radius ? radius - px : (px >= w - radius ? px - (w - radius) + 1 : 0);
+    int dy = py < radius ? radius - py : (py >= h - radius ? py - (h - radius) + 1 : 0);
+    if (dx == 0 || dy == 0) return 255;
+    return cover_circle(dx * 2 - 1, dy * 2 - 1, radius * 2);
+}
+
+static void blend_dot(struct gui_canvas *c, int x, int y, uint32_t color, int alpha) {
+    if (alpha <= 0 || x < 0 || y < 0 || x >= c->width || y >= c->height) return;
+    uint32_t *dot = &c->pixels[(size_t)y * (size_t)c->width + (size_t)x];
+    *dot = gui_blend(*dot, color, alpha);
 }
 
 void gui_rounded_alpha(struct gui_canvas *c, int x, int y, int w, int h, int radius, uint32_t color, int alpha) {
     if (radius * 2 > h) radius = h / 2;
     if (radius * 2 > w) radius = w / 2;
-    for (int row = 0; row < h; row++) {
-        int inset = 0;
-        if (row < radius) inset = corner_inset(row, radius);
-        else if (row >= h - radius) inset = corner_inset(h - 1 - row, radius);
-        gui_fill_alpha(c, x + inset, y + row, w - 2 * inset, 1, color, alpha);
+    if (radius < 0) radius = 0;
+    gui_fill_alpha(c, x, y + radius, w, h - radius * 2, color, alpha);
+    for (int row = 0; row < radius; row++) {
+        for (int col = 0; col < radius; col++) {
+            int cover = cover_box(col, row, w, h, radius) * alpha / 255;
+            blend_dot(c, x + col, y + row, color, cover);
+            blend_dot(c, x + w - 1 - col, y + row, color, cover);
+            blend_dot(c, x + col, y + h - 1 - row, color, cover);
+            blend_dot(c, x + w - 1 - col, y + h - 1 - row, color, cover);
+        }
+        gui_fill_alpha(c, x + radius, y + row, w - radius * 2, 1, color, alpha);
+        gui_fill_alpha(c, x + radius, y + h - 1 - row, w - radius * 2, 1, color, alpha);
     }
 }
 
@@ -153,50 +189,148 @@ void gui_rounded(struct gui_canvas *c, int x, int y, int w, int h, int radius, u
     gui_rounded_alpha(c, x, y, w, h, radius, color, 255);
 }
 
+void gui_outline(struct gui_canvas *c, int x, int y, int w, int h, int radius, int thickness, uint32_t color) {
+    if (radius * 2 > h) radius = h / 2;
+    if (radius * 2 > w) radius = w / 2;
+    int band = radius > thickness ? radius : thickness;
+    int inner = radius > thickness ? radius - thickness : 0;
+    gui_fill(c, x + band, y, w - band * 2, thickness, color);
+    gui_fill(c, x + band, y + h - thickness, w - band * 2, thickness, color);
+    gui_fill(c, x, y + band, thickness, h - band * 2, color);
+    gui_fill(c, x + w - thickness, y + band, thickness, h - band * 2, color);
+    for (int row = 0; row < band; row++) {
+        for (int col = 0; col < band; col++) {
+            int cover = cover_box(col, row, w, h, radius)
+                      - cover_box(col - thickness, row - thickness, w - thickness * 2, h - thickness * 2, inner);
+            blend_dot(c, x + col, y + row, color, cover);
+            blend_dot(c, x + w - 1 - col, y + row, color, cover);
+            blend_dot(c, x + col, y + h - 1 - row, color, cover);
+            blend_dot(c, x + w - 1 - col, y + h - 1 - row, color, cover);
+        }
+    }
+}
+
 void gui_circle(struct gui_canvas *c, int center_x, int center_y, int radius, uint32_t color) {
     for (int dy = -radius; dy <= radius; dy++) {
-        int half = isqrt(radius * radius - dy * dy);
-        gui_fill(c, center_x - half, center_y + dy, half * 2 + 1, 1, color);
+        // The solid part of the row in one go, then its two edges.
+        int solid = radius > 2 && dy * dy < (radius - 1) * (radius - 1) ? isqrt((radius - 1) * (radius - 1) - dy * dy) : -1;
+        if (solid >= 0) gui_fill(c, center_x - solid, center_y + dy, solid * 2 + 1, 1, color);
+        for (int dx = solid + 1; dx <= radius; dx++) {
+            int cover = cover_circle(dx * 2, dy * 2, radius * 2 + 1);
+            blend_dot(c, center_x + dx, center_y + dy, color, cover);
+            if (dx != 0) blend_dot(c, center_x - dx, center_y + dy, color, cover);
+        }
     }
 }
 
 void gui_ring(struct gui_canvas *c, int center_x, int center_y, int radius, int thickness, uint32_t color) {
-    int inner = radius - thickness;
     for (int dy = -radius; dy <= radius; dy++) {
-        int outer_half = isqrt(radius * radius - dy * dy);
-        int inner_half = (dy * dy < inner * inner) ? isqrt(inner * inner - dy * dy) : -1;
-        if (inner_half < 0) {
-            gui_fill(c, center_x - outer_half, center_y + dy, outer_half * 2 + 1, 1, color);
-        } else {
-            gui_fill(c, center_x - outer_half, center_y + dy, outer_half - inner_half, 1, color);
-            gui_fill(c, center_x + inner_half + 1, center_y + dy, outer_half - inner_half, 1, color);
+        for (int dx = 0; dx <= radius; dx++) {
+            int cover = cover_circle(dx * 2, dy * 2, radius * 2 + 1) - cover_circle(dx * 2, dy * 2, (radius - thickness) * 2 + 1);
+            blend_dot(c, center_x + dx, center_y + dy, color, cover);
+            if (dx != 0) blend_dot(c, center_x - dx, center_y + dy, color, cover);
         }
     }
 }
 
 void gui_line(struct gui_canvas *c, int x0, int y0, int x1, int y1, int thickness, uint32_t color) {
-    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
-    int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
-    int error = dx + dy;
-    for (;;) {
-        gui_fill(c, x0 - thickness / 2, y0 - thickness / 2, thickness, thickness, color);
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * error;
-        if (e2 >= dy) { error += dy; x0 += sx; }
-        if (e2 <= dx) { error += dx; y0 += sy; }
+    int half = thickness / 2;
+    if (x0 == x1 || y0 == y1) {      // straight: already sharp
+        int left = x0 < x1 ? x0 : x1, top = y0 < y1 ? y0 : y1;
+        gui_fill(c, left - half, top - half, (x0 < x1 ? x1 - x0 : x0 - x1) + thickness,
+                 (y0 < y1 ? y1 - y0 : y0 - y1) + thickness, color);
+        return;
+    }
+    // How far is each nearby pixel from the line? (Half pixels again.)
+    int middle = thickness & 1;
+    int ax = x0 * 2 + middle, ay = y0 * 2 + middle, vx = (x1 - x0) * 2, vy = (y1 - y0) * 2;
+    int64_t length2 = (int64_t)vx * vx + (int64_t)vy * vy;
+    int left = (x0 < x1 ? x0 : x1) - half - 1, right = (x0 > x1 ? x0 : x1) + half + 1;
+    int top = (y0 < y1 ? y0 : y1) - half - 1, bottom = (y0 > y1 ? y0 : y1) + half + 1;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right >= c->width) right = c->width - 1;
+    if (bottom >= c->height) bottom = c->height - 1;
+    for (int y = top; y <= bottom; y++) {
+        for (int x = left; x <= right; x++) {
+            int px = x * 2 + 1 - ax, py = y * 2 + 1 - ay;
+            int64_t along = (int64_t)px * vx + (int64_t)py * vy;
+            if (along < 0) along = 0;
+            if (along > length2) along = length2;
+            // Nearest point on the line, in 1/8 of a half pixel.
+            int dx = px * 8 - (int)(along * vx * 8 / length2), dy = py * 8 - (int)(along * vy * 8 / length2);
+            if (dx > 2000 || dx < -2000 || dy > 2000 || dy < -2000) continue;
+            int inside = thickness * 8 - isqrt(dx * dx + dy * dy) + 8;     // in 1/16 pixels
+            blend_dot(c, x, y, color, inside <= 0 ? 0 : (inside >= 16 ? 255 : inside * 255 / 16));
+        }
     }
 }
 
 void gui_shadow(struct gui_canvas *c, int x, int y, int w, int h, int size) {
-    // Rings of faint darkness around the edges, fading outwards. Only the
-    // edges are drawn: the window itself covers the middle anyway.
-    for (int i = 1; i <= size; i++) {
-        int alpha = 70 * (size - i + 1) / (size * size / 2 + 1);
-        int left = x - i, top = y - i + 3, right = x + w + i - 1, bottom = y + h + i - 1 + 3;
-        gui_fill_alpha(c, left, top, right - left + 1, 1, 0x000000, alpha);
-        gui_fill_alpha(c, left, bottom, right - left + 1, 1, 0x000000, alpha);
-        gui_fill_alpha(c, left, top + 1, 1, bottom - top - 1, 0x000000, alpha);
-        gui_fill_alpha(c, right, top + 1, 1, bottom - top - 1, 0x000000, alpha);
+    // Darkest beside the box and fading smoothly outwards, and a little lower
+    // than the box, as if the light came from above.
+    int drop = size / 4, corner = 10;
+    for (int row = y - size + drop; row < y + h + size + drop; row++) {
+        if (row < 0 || row >= c->height) continue;
+        int dy = row < y + drop + corner ? y + drop + corner - row
+               : (row >= y + h + drop - corner ? row - (y + h + drop - corner) + 1 : 0);
+        bool beside = row >= y + corner && row < y + h - corner;
+        bool within = row >= y && row < y + h;
+        for (int col = x - size; col < x + w + size; col++) {
+            // The box itself will be drawn over the middle, so skip that.
+            if (within && col == x + (beside ? 0 : corner)) col = x + w - (beside ? 0 : corner);
+            if (col < 0 || col >= c->width) continue;
+            int dx = col < x + corner ? x + corner - col : (col >= x + w - corner ? col - (x + w - corner) + 1 : 0);
+            int distance = (dx == 0 ? dy : (dy == 0 ? dx : isqrt(dx * dx + dy * dy))) - corner;
+            if (distance >= size) continue;
+            int left = distance <= 0 ? size : size - distance;
+            blend_dot(c, col, row, 0x000000, 105 * left / size * left / size);
+        }
+    }
+}
+
+void gui_blit_rounded(struct gui_canvas *to, int x, int y, int w, int h, const struct gui_canvas *from,
+                      int radius, int alpha) {
+    if (w <= 0 || h <= 0 || alpha <= 0) return;
+    bool same = w == from->width && h == from->height;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > to->width ? to->width : x + w;
+    int y1 = y + h > to->height ? to->height : y + h;
+    for (int row = y0; row < y1; row++) {
+        const uint32_t *source = from->pixels + (size_t)((row - y) * from->height / h) * (size_t)from->width;
+        uint32_t *dest = to->pixels + (size_t)row * (size_t)to->width;
+        bool corners = row - y < radius || row - y >= h - radius;
+        if (same && alpha >= 255 && !corners) {
+            for (int col = x0; col < x1; col++) dest[col] = source[col - x];
+            continue;
+        }
+        for (int col = x0; col < x1; col++) {
+            uint32_t pixel = same ? source[col - x] : source[(col - x) * from->width / w];
+            int a = alpha;
+            if (corners && (col - x < radius || col - x >= w - radius)) a = cover_box(col - x, row - y, w, h, radius) * alpha / 255;
+            dest[col] = a >= 255 ? pixel : gui_blend(dest[col], pixel, a);
+        }
+    }
+}
+
+void gui_blit_part(struct gui_canvas *to, int x, int y, int w, int h, const struct gui_canvas *from,
+                   int from_x, int from_y, int radius, int alpha) {
+    for (int row = 0; row < h; row++) {
+        int ty = y + row, fy = from_y + row;
+        if (ty < 0 || ty >= to->height) continue;
+        if (fy < 0) fy = 0;
+        if (fy >= from->height) fy = from->height - 1;
+        const uint32_t *source = from->pixels + (size_t)fy * (size_t)from->width;
+        uint32_t *dest = to->pixels + (size_t)ty * (size_t)to->width;
+        bool corners = row < radius || row >= h - radius;
+        for (int col = 0; col < w; col++) {
+            int tx = x + col, fx = from_x + col;
+            if (tx < 0 || tx >= to->width) continue;
+            if (fx < 0) fx = 0;
+            if (fx >= from->width) fx = from->width - 1;
+            int a = corners ? cover_box(col, row, w, h, radius) * alpha / 255 : alpha;
+            dest[tx] = a >= 255 ? source[fx] : gui_blend(dest[tx], source[fx], a);
+        }
     }
 }
 
@@ -244,24 +378,24 @@ int gui_ease_out(int progress) {
 
 const struct gui_theme gui_theme_dark = {
     .name = "dark",
-    .background   = 0x0A0F14,
+    .background   = 0x0C1218,
     .stars        = 0x1E3A40,
-    .panel        = 0x111A22,
-    .panel_border = 0x24414A,
-    .text         = 0xE6F2EE,
-    .text_dim     = 0x7A8C9E,
+    .panel        = 0x161F28,
+    .panel_border = 0x2C3B47,
+    .text         = 0xF0F6F4,
+    .text_dim     = 0x9AAAB8,
     .accent       = 0x3DFF9A,
     .accent2      = 0x4FC3F7,
-    .hover        = 0x16262E,
+    .hover        = 0x222E39,
     .selected     = 0x173A30,
 };
 
 const struct gui_theme gui_theme_light = {
     .name = "light",
-    .background   = 0xEAF1F5,
+    .background   = 0xF1F5F8,
     .stars        = 0xC9DCE6,
     .panel        = 0xFFFFFF,
-    .panel_border = 0xB4C8D2,
+    .panel_border = 0xCBD8DF,
     .text         = 0x0A0F14,
     .text_dim     = 0x4A5C6A,
     .accent       = 0x0B7A4B,

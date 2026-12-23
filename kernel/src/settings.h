@@ -25,6 +25,7 @@
 #define SETTING_VOLUME       14  // 0 = full (never set), otherwise volume + 1 (1-101)
 #define SETTING_ACCENT       15  // 0 green, 1 blue, 2 purple, 3 orange, 4 pink
 #define SETTING_CLOCK_24H    16  // 1 = 24-hour clock
+// 17-22: the lock screen's password, scrambled (see apps/desktop/lock.c). 23: 1 = no animations.
 #define SETTING_NAME_FIRST   8   // 8-11: your name, 8 letters per setting
 
 bool settings_get(uint64_t id, uint64_t *value);

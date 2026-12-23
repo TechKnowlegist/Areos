@@ -15,7 +15,7 @@
 #define AREA_X 16
 #define AREA_Y 44
 #define AREA_W (content_w - 32)
-#define AREA_H (content_h - 44 - 16 - BTN_ROW * button_rows())
+#define AREA_H (content_h - 44 - 18 - BTN_ROW * button_rows())
 
 #define BTN_ROW 46
 static int button_rows(void);
@@ -23,6 +23,7 @@ static int button_rows(void);
 static char note[NOTE_MAX + 1];
 static int length = 0;
 static int cursor = 0;               // typing goes in front of this letter
+static bool looking_around = false;  // scrolled away with the wheel: don't jump back to the cursor yet
 static int top_row = 0;              // the first line shown
 static int wanted_column = -1;       // moving up and down keeps to this column
 static bool clear_armed = false;     // Clear was pressed once; press again to really clear
@@ -89,7 +90,7 @@ static int build(struct gui_item *items, int max) {
             .x = AREA_X, .y = AREA_Y, .w = AREA_W, .h = AREA_H };
     }
     static const char *const names[6] = { "", "Save", "Save as", "New", "Read it all", "Clear" };
-    int x = AREA_X, y = content_h - BTN_ROW * button_rows() + 6;
+    int x = AREA_X, y = content_h - BTN_ROW * button_rows() - 6;
     for (int i = 1; i < 6; i++) {
         if (x + widths[i] > content_w - 16 && x > AREA_X) { x = AREA_X; y += BTN_ROW; }
         const char *name = names[i];
@@ -249,18 +250,19 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
     }
     gui_text_bold(c, AREA_X, 14, header, naming ? theme->accent : theme->text, 1);
     if (naming) {
-        int cx = AREA_X + gui_text_width(header, 1);
+        int cx = AREA_X + gui_text_bold_width(header, 1);
         gui_fill(c, cx + 2, 12, 2, 16, theme->accent);
     }
-    gui_rounded(c, AREA_X, AREA_Y, AREA_W, AREA_H, 8, theme->background);
-    if (focus == TEXT_AREA) gui_frame(c, AREA_X, AREA_Y, AREA_W, AREA_H, 2, naming ? theme->text_dim : theme->accent);
+    draw_card(c, AREA_X, AREA_Y, AREA_W, AREA_H);
+    if (focus == TEXT_AREA && !naming) draw_focus_ring(c, AREA_X, AREA_Y, AREA_W, AREA_H, 9);
 
     lay_out();
     int visible = visible_lines();
     int here = row_of(cursor);
-    if (here < top_row) top_row = here;
-    if (here >= top_row + visible) top_row = here - visible + 1;
-    if (top_row > rows - 1) top_row = rows - 1;
+    if (!looking_around && here < top_row) top_row = here;
+    if (!looking_around && here >= top_row + visible) top_row = here - visible + 1;
+    if (top_row > rows - visible) top_row = rows - visible;
+    if (top_row < 0) top_row = 0;
     int cursor_x = AREA_X + 12 + (cursor - starts[here]) * 8;
     int cursor_y = AREA_Y + 10 + (here - top_row) * 18;
     for (int r = top_row; r < rows && r < top_row + visible; r++) {
@@ -269,7 +271,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         if (n > 255) n = 255;
         for (int k = 0; k < n; k++) text[k] = note[starts[r] + k];
         text[n] = '\0';
-        gui_text(c, AREA_X + 12, AREA_Y + 10 + (r - top_row) * 18, text, theme->text, 1);
+        text_mono(c, AREA_X + 12, AREA_Y + 10 + (r - top_row) * 18, text, theme->text, 1, false);
     }
     if (rows > visible) {   // a thin scroll marker on the right
         int track = AREA_H - 12, bar = track * visible / rows;
@@ -279,7 +281,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
     if (length == 0 && focus != TEXT_AREA) {
         gui_text(c, AREA_X + 12, AREA_Y + 10, "Type something...", theme->text_dim, 1);
     }
-    if (focus == TEXT_AREA && !naming) {
+    if (focus == TEXT_AREA && !naming && here >= top_row && here < top_row + visible && now_ms % 1060 < 600) {
         gui_fill(c, cursor_x + 1, cursor_y, 2, 16, theme->accent);
     }
 
@@ -412,8 +414,24 @@ void notes_file_deleted(int id) {
     }
 }
 
+static void wheel(int lines) {
+    looking_around = true;
+    top_row += lines;       // draw() keeps it in range
+}
+
+static int menu(struct menu_entry *list, int x, int y) {
+    (void)x; (void)y;
+    if (naming) return 0;
+    list[0] = (struct menu_entry){ "Save", ACTION(A_CONTENT, SAVE), false };
+    list[1] = (struct menu_entry){ "Save as", ACTION(A_CONTENT, SAVE_AS), false };
+    list[2] = (struct menu_entry){ "Read it all", ACTION(A_CONTENT, READ_ALL), false };
+    list[3] = (struct menu_entry){ "New note", ACTION(A_CONTENT, NEW_NOTE), false };
+    return 4;
+}
+
 static bool key(struct areos_key_event *e, struct gui_item *items, int count, int *focus) {
     (void)items; (void)count;
+    looking_around = false;
     if (ctrl_held && e->key == 's') { save_now(); return true; }
     if (*focus != TEXT_AREA) {
         return false;
@@ -551,5 +569,5 @@ static void opened(void) {
 
 const struct window_app app_notes = {
     .title = "Notes", .icon = ICON_NOTES, .width = 700, .height = 440, .resizable = true,
-    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened,
+    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .scroll = wheel, .menu = menu,
 };

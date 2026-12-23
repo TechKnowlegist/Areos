@@ -90,7 +90,7 @@ static int flow(int from, int to, int y, const int *widths, int fixed, int row_h
 static int view_x, view_y, view_w, view_h;   // where the canvas is
 
 static void lay_out(void) {
-    static const int button_widths[6] = { 74, 74, 74, 170, 74, 170 };
+    static const int button_widths[6] = { 74, 74, 74, 206, 74, 150 };
     int y = flow(TOOLS, COLORS, 10, NULL, 78, TOOL_H + 6);
     y = flow(COLORS, B_UNDO, y + 2, NULL, SWATCH + 22, SWATCH + 6);
     int tall = flow(B_UNDO, ITEM_COUNT, 0, button_widths, 0, BUTTON_H + 6);
@@ -545,12 +545,9 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
     (void)count;
     if (!ready()) { gui_text(c, 16, 60, "Not enough memory for Paint.", theme->text, 1); return; }
     for (int i = TOOLS; i < COLORS; i++) {
-        struct gui_item *it = &items[i];
-        bool on = it->checked;
-        gui_rounded(c, it->x, it->y, it->w, it->h, 8, on ? theme->selected : (i == hovered_window_item ? theme->hover : theme->background));
-        if (on) gui_fill(c, it->x + 10, it->y + it->h - 4, it->w - 20, 2, theme->accent);
-        gui_text_centered(c, it->x + it->w / 2, it->y + 9, it->name, on ? theme->accent : theme->text, 1);
-        if (i == focus) gui_frame(c, it->x, it->y, it->w, it->h, 2, theme->accent);
+        struct gui_item it = items[i];
+        it.role = GUI_ROLE_BUTTON;          // looks like a button, pressed in if it's the one you're using
+        draw_window_item(c, &it, i == focus, i == hovered_window_item);
     }
     for (int i = COLORS; i < B_UNDO; i++) {
         struct gui_item *it = &items[i];
@@ -564,7 +561,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
             gui_line(c, mx - 7, my, mx - 2, my + 5, 3, mark);
             gui_line(c, mx - 2, my + 5, mx + 7, my - 5, 3, mark);
         }
-        if (i == focus) gui_frame(c, it->x - 2, it->y - 2, it->w + 4, it->h + 4, 2, theme->text);
+        if (i == focus) gui_outline(c, it->x - 3, it->y - 3, it->w + 6, it->h + 6, 11, 2, theme->text);
     }
     struct gui_item *v = &items[CANVAS];
     gui_frame(c, v->x - 2, v->y - 2, v->w + 4, v->h + 4, 2, focus == CANVAS ? theme->accent : theme->panel_border);
@@ -581,11 +578,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
         gui_fill(c, x - 14, y, 10, 2, mark); gui_fill(c, x + 5, y, 10, 2, mark);
         gui_fill(c, x, y - 14, 2, 10, mark); gui_fill(c, x, y + 5, 2, 10, mark);
     }
-    for (int i = B_UNDO; i < ITEM_COUNT; i++) {
-        struct gui_item it = items[i];
-        if (i == B_WHITE) it.name = white ? "White canvas: on" : "White canvas: off";
-        draw_window_item(c, &it, i == focus, i == hovered_window_item);
-    }
+    for (int i = B_UNDO; i < ITEM_COUNT; i++) draw_window_item(c, &items[i], i == focus, i == hovered_window_item);
     char status[RAMFS_NAME_MAX + 20];
     text_copy(status, has_file() ? ramfs_name(file_id) : "New drawing", sizeof(status));
     text_append(status, unsaved ? " (not saved)" : (has_file() ? " (saved)" : ""), sizeof(status));
@@ -707,6 +700,16 @@ static void choose(int index) {
     request_redraw();
 }
 
+static int menu(struct menu_entry *list, int x, int y) {
+    (void)x; (void)y;
+    list[0] = (struct menu_entry){ "Undo", ACTION(A_CONTENT, B_UNDO), undo_count == 0 };
+    list[1] = (struct menu_entry){ "Redo", ACTION(A_CONTENT, B_REDO), redo_count == 0 };
+    list[2] = (struct menu_entry){ white ? "Black canvas" : "White canvas", ACTION(A_CONTENT, B_WHITE), false };
+    list[3] = (struct menu_entry){ "Save", ACTION(A_CONTENT, B_SAVE), false };
+    list[4] = (struct menu_entry){ "Clear", ACTION(A_CONTENT, B_CLEAR), false };
+    return 5;
+}
+
 static void opened(void) {
     ready();
     gui_announce("Hold the left mouse button and move to draw. With the keyboard, arrow keys move and Space puts the pen down. Tab moves to the tools.");
@@ -714,5 +717,5 @@ static void opened(void) {
 
 const struct window_app app_paint = {
     .title = "Paint", .icon = ICON_PAINT, .width = PIC_W + 32, .height = 650, .resizable = true,
-    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .drag = drag,
+    .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened, .drag = drag, .menu = menu,
 };

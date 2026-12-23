@@ -5,10 +5,12 @@
 
 #include "net.h"
 #include "speech.h"
+#include "splash.h"
 #include "thread.h"
 #include "timer.h"
 
 void timer_on_tick(void) {
+    splash_tick();   // keep the start-up planet moving
     speech_tick();   // keep the sound card fed, speak paused lines
     net_tick();      // pick up network packets, resend lost ones
 }

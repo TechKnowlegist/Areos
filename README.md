@@ -185,6 +185,10 @@ The build recipe is `.github/workflows/build.yml`. It publishes every build as t
 
 **Notes** is a text editor. Arrow keys move through the text and read it out, Ctrl+Left / Right move by word, Home / End go to the ends of a line, Ctrl+Home / End to the ends of the note, and clicking puts the cursor there. **Ctrl+S** saves (into Documents, unless Files is showing another folder).
 
+**The lock screen** shows when AREOS starts, and when you press Ctrl+Alt+L or choose Lock in the launcher. A password is optional: set one during setup or in Settings, System. AREOS never stores the password itself, only a scrambled (PBKDF2) version. It keeps people out of your desktop, but it doesn't encrypt your files, and the boot menu's text-only choice skips it.
+
+**Around the desktop:** right-click anything for its menu (Shift+F10 from the keyboard), drag a window's edges to resize it, scroll with the mouse wheel, and type in the launcher to search. Animations can be turned off in Settings, Accessibility. F12 says how long the screen takes to draw.
+
 **Paint** is for drawing. The canvas starts black, and the White canvas switch turns it white without losing your drawing. There's a brush, an eraser, lines, boxes, ovals and fill, in four sizes and 14 colours. Hold the left mouse button and draw, or use the keyboard: on the canvas, arrow keys move a crosshair (Ctrl for one dot at a time) and Space puts the pen down or lifts it. **Ctrl+Z** undoes, **Ctrl+Y** redoes, and **Ctrl+S** saves a PNG in Pictures.
 
 At the command line: `files` (or `dir`, `ls`), `go` (`cd`), `show` (`cat`, `type`), `folder` (`mkdir`), `delete` (`del`, `rm`) and `disk` (`df`).
@@ -212,3 +216,5 @@ Open **Browser** from the launcher. It uses AREOS's own network stack (DHCP, DNS
 ## License
 
 See [LICENSE](LICENSE).
+
+The desktop's letters are [Inter](https://github.com/rsms/inter) by the Inter Project Authors, under the SIL Open Font License ([licence](apps/desktop/fonts/Inter-LICENSE.txt)).

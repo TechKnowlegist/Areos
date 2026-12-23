@@ -26,11 +26,12 @@ int desktop_items(struct gui_item *items, int max) {
     return count;
 }
 
-// Text with a soft outline, so it's readable on any wallpaper.
-static void outlined_text(int x, int y, const char *text, uint32_t color, uint32_t outline) {
-    gui_text(&screen, x + 1, y + 1, text, outline, 1);
-    gui_text(&screen, x - 1, y, text, outline, 1);
-    gui_text(&screen, x + 1, y - 1, text, outline, 1);
+// Text with a soft shadow, so it's readable on any wallpaper.
+static void shadowed_text(int center_x, int y, const char *text, uint32_t color, uint32_t shadow) {
+    int x = center_x - gui_text_width(text, 1) / 2;
+    gui_text(&screen, x + 1, y + 1, text, shadow, 1);
+    gui_text(&screen, x, y + 1, text, shadow, 1);
+    gui_text(&screen, x - 1, y, text, shadow, 1);
     gui_text(&screen, x, y, text, color, 1);
 }
 
@@ -42,30 +43,24 @@ void shell_draw_desktop_icons(int focus, int hovered) {
     uint32_t outline = light ? 0xFFFFFF : 0x000000;
     for (int i = 0; i < count; i++) {
         struct gui_item *it = &items[i];
-        if (i == focus) {
-            gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 10, theme->accent2, 80);
-            gui_frame(&screen, it->x, it->y, it->w, it->h, 2, theme->accent);
-        } else if (i == hovered) {
-            gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 10, 0xFFFFFF, 40);
-        }
+        int lit = glide(0x1C000u + (uint32_t)i, i == focus ? 255 : (i == hovered ? 150 : 0));
+        if (lit > 0) gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 10, light ? 0x0B3A4A : 0xFFFFFF, lit * 44 / 255);
+        if (i == focus) draw_focus_ring(&screen, it->x, it->y, it->w, it->h, 10);
         int index = ACTION_INDEX(it->action);
         icon_draw(&screen, launchables[index].icon, it->x + (it->w - ICON_SIZE) / 2, it->y + 8, ICON_SIZE);
         // The label, split onto two lines if it's long.
         const char *label = it->name;
-        int length = text_length(label);
-        int split = -1;
-        if (length > 12) {
-            for (int c = 0; c < length && c <= 12; c++) if (label[c] == ' ') split = c;
+        int split = -1, middle = it->x + it->w / 2, label_y = it->y + ICON_SIZE + 16;
+        if (gui_text_width(label, 1) > it->w) {
+            for (int c = 0; label[c] != '\0'; c++) if (label[c] == ' ') split = c;
         }
-        int label_y = it->y + ICON_SIZE + 16;
         if (split < 0) {
-            outlined_text(it->x + (it->w - gui_text_width(label, 1)) / 2, label_y, label, label_color, outline);
+            shadowed_text(middle, label_y, label, label_color, outline);
         } else {
-            char first[40], second[40];
+            char first[40];
             text_copy(first, label, split + 1);
-            text_copy(second, label + split + 1, 40);
-            outlined_text(it->x + (it->w - gui_text_width(first, 1)) / 2, label_y, first, label_color, outline);
-            outlined_text(it->x + (it->w - gui_text_width(second, 1)) / 2, label_y + 16, second, label_color, outline);
+            shadowed_text(middle, label_y, first, label_color, outline);
+            shadowed_text(middle, label_y + 17, label + split + 1, label_color, outline);
         }
     }
 }
@@ -140,18 +135,17 @@ int taskbar_items(struct gui_item *items, int max) {
 
 void shell_draw_taskbar(int focus, int hovered) {
     int top = screen.height - TASKBAR_H;
-    gui_fill_alpha(&screen, 0, top, screen.width, TASKBAR_H, theme->panel, 225);
-    gui_fill(&screen, 0, top, screen.width, 1, theme->panel_border);
+    glass_draw(&screen, 0, top, screen.width, TASKBAR_H, 0, 255);
+    gui_fill_alpha(&screen, 0, top, screen.width, 1, theme->text, 26);
 
     struct gui_item items[16];
     int count = taskbar_items(items, 16);
     for (int i = 0; i < count; i++) {
         struct gui_item *it = &items[i];
         bool is_focus = i == focus, is_hover = i == hovered;
-        if (is_focus || is_hover) {
-            gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 8,
-                              is_focus ? theme->selected : 0xFFFFFF, is_focus ? 255 : 30);
-        }
+        bool pressed = (ACTION_KIND(it->action) == A_START_BUTTON && start_is_open()) || (ACTION_KIND(it->action) == A_QUICK_BUTTON && quick_is_open());
+        int lit = glide(0x7A500u + (uint32_t)it->action, is_hover || is_focus || pressed ? 255 : 0);
+        if (lit > 0) gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 8, theme->text, lit * 28 / 255);
         if (ACTION_KIND(it->action) == A_START_BUTTON) {
             icon_draw(&screen, ICON_LOGO, it->x + 2, it->y + 2, START_BUTTON_SIZE - 4);
         } else if (ACTION_KIND(it->action) == A_QUICK_BUTTON) {
@@ -159,59 +153,128 @@ void shell_draw_taskbar(int focus, int hovered) {
         } else if (ACTION_KIND(it->action) == A_TASKBAR_WINDOW) {
             struct window *w = &windows[ACTION_INDEX(it->action)];
             bool active = it->state != NULL && text_equal(it->state, "active");
-            if (active) {
-                gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 8, 0xFFFFFF, 22);
-                gui_fill(&screen, it->x + it->w / 2 - 20, it->y + it->h - 3, 40, 3, theme->accent);
-            } else if (!w->minimized) {
-                gui_fill(&screen, it->x + it->w / 2 - 8, it->y + it->h - 3, 16, 3, theme->text_dim);
-            }
+            // A line under the button: long for the window in front, short for the others.
+            int front = glide(0x7A900u + (uint32_t)it->action, active ? 255 : 0);
+            if (front > 0) gui_rounded_alpha(&screen, it->x, it->y, it->w, it->h, 8, theme->text, front * 22 / 255);
+            int line = 10 + 22 * front / 255;
+            gui_rounded(&screen, it->x + (it->w - line) / 2, it->y + it->h - 4, line, 3, 1, gui_blend(theme->text_dim, theme->accent, front));
             icon_draw(&screen, w->icon, it->x + 8, it->y + 10, 24);
-            gui_text(&screen, it->x + 42, it->y + 14, w->title, w->minimized ? theme->text_dim : theme->text, 1);
+            text_fitted(&screen, it->x + 42, it->y + 14, it->w - 52, w->title, w->minimized ? theme->text_dim : theme->text, 1);
         } else {
             // The clock.
-            gui_text_bold(&screen, it->x + it->w - 10 - gui_text_width(clock_text, 1), it->y + 4,
+            gui_text_bold(&screen, it->x + it->w - 10 - gui_text_bold_width(clock_text, 1), it->y + 4,
                           clock_text, theme->text, 1);
             gui_text(&screen, it->x + it->w - 10 - gui_text_width(date_text, 1), it->y + 23,
                      date_text, theme->text_dim, 1);
         }
         if (is_focus) {
-            gui_frame(&screen, it->x, it->y, it->w, it->h, 2, theme->accent);
+            draw_focus_ring(&screen, it->x, it->y, it->w, it->h, 8);
         }
     }
 }
 
 // ---- The AREOS launcher (the start menu) ----
 
-#define START_W 400
-#define START_H 560
-#define START_ROW_H 38
-#define START_ANIM_MS 170
+//
+// A search box at the top, a grid of apps, and Lock, Restart and Turn off along the
+// bottom. Typing anything searches, wherever you are in it.
+
+#define START_W 600
+#define START_CELL_W 110
+#define START_CELL_H 104
+#define START_TOP 88                 // where the apps start
+#define START_BOTTOM 72              // the strip along the bottom
+#define START_ANIM_MS 190
+
+static char query[32];
+static int found[MAX_LAUNCHABLES];   // the apps that match it
+static int found_count = 0;
+
+static bool contains(const char *text, const char *part) {
+    for (int i = 0; text[i] != '\0'; i++) {
+        int k = 0;
+        while (part[k] != '\0' && to_lower(text[i + k]) == to_lower(part[k])) k++;
+        if (part[k] == '\0') return true;
+    }
+    return part[0] == '\0';
+}
+
+static void search(void) {
+    found_count = 0;
+    // Names that start with it first, then names with it somewhere inside.
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < launchable_count; i++) {
+            int k = 0;
+            while (query[k] != '\0' && to_lower(launchables[i].label[k]) == to_lower(query[k])) k++;
+            bool starts = query[k] == '\0';
+            if (pass == 0 ? starts : (!starts && contains(launchables[i].label, query))) found[found_count++] = i;
+        }
+    }
+}
+
+int start_best(void) { return query[0] != '\0' && found_count > 0 ? found[0] : -1; }
+
+void start_type(struct areos_key_event *e) {
+    int length = text_length(query);
+    if (e->key == AREOS_KEY_BACKSPACE) {
+        if (length == 0) return;
+        query[length - 1] = '\0';
+        gui_echo_backspace();
+    } else if (length < (int)sizeof(query) - 1 && !(e->character == ' ' && length == 0)) {
+        query[length] = e->character;
+        query[length + 1] = '\0';
+        gui_echo_char(e->character);
+    }
+    search();
+    gui_line_start();
+    if (query[0] == '\0') gui_line_add("All apps.");
+    else if (found_count == 0) gui_line_add("No apps match.");
+    else {
+        gui_line_add(launchables[found[0]].label);
+        gui_line_add(found_count == 1 ? ". Enter opens it." : ", and ");
+        if (found_count > 1) { gui_line_add_number(found_count - 1); gui_line_add(" more. Enter opens the first."); }
+    }
+    gui_line_say();
+    request_redraw();
+}
 
 static bool start_open_now = false;
 static bool start_closing = false;
 static uint64_t start_anim_start = 0;
 
-static int start_x(void) { return 8; }
-static int start_y(void) { return screen.height - TASKBAR_H - 8 - START_H; }
+static int start_h(void) {
+    int rows = (launchable_count + START_COLUMNS - 1) / START_COLUMNS;
+    return START_TOP + rows * START_CELL_H + 8 + START_BOTTOM;       // the same height while searching
+}
+static int start_x(void) { return 10; }
+static int start_y(void) { return screen.height - TASKBAR_H - 10 - start_h(); }
 
 int start_items(struct gui_item *items, int max) {
     int count = 0;
-    int x = start_x(), y = start_y() + 100;
-    for (int i = 0; i < launchable_count && count < max - 2; i++) {
-        items[count] = (struct gui_item){ .name = launchables[i].label, .role = GUI_ROLE_MENU_ITEM,
-            .action = ACTION(A_LAUNCH, i), .x = x + 12, .y = y + count * START_ROW_H,
-            .w = START_W - 24, .h = START_ROW_H - 4 };
-        count++;
+    int x = start_x(), y = start_y();
+    items[count++] = (struct gui_item){ .name = "Search apps", .role = GUI_ROLE_TEXT_FIELD, .action = ACTION(A_SEARCH, 0),
+        .value = query, .x = x + 24, .y = y + 22, .w = START_W - 48, .h = 42 };
+    int left = x + (START_W - START_COLUMNS * START_CELL_W) / 2;
+    for (int i = 0; i < found_count && count < max - 3; i++) {
+        items[count++] = (struct gui_item){ .name = launchables[found[i]].label, .role = GUI_ROLE_MENU_ITEM,
+            .action = ACTION(A_LAUNCH, found[i]), .x = left + i % START_COLUMNS * START_CELL_W + 4,
+            .y = y + START_TOP + i / START_COLUMNS * START_CELL_H + 2, .w = START_CELL_W - 8, .h = START_CELL_H - 4 };
     }
-    int bottom = start_y() + START_H - 56;
-    items[count++] = (struct gui_item){ .name = "Restart", .role = GUI_ROLE_MENU_ITEM,
-        .action = ACTION(A_RESTART, 0), .x = x + 12, .y = bottom, .w = START_W / 2 - 18, .h = 44 };
-    items[count++] = (struct gui_item){ .name = "Turn off", .role = GUI_ROLE_MENU_ITEM,
-        .action = ACTION(A_POWER_OFF, 0), .x = x + START_W / 2 + 6, .y = bottom, .w = START_W / 2 - 18, .h = 44 };
+    static const struct { const char *name; int action, w; } ends[3] = {
+        { "Lock", ACTION(A_LOCK, 0), 84 }, { "Restart", ACTION(A_RESTART, 0), 100 }, { "Turn off", ACTION(A_POWER_OFF, 0), 104 },
+    };
+    int at = x + START_W - 24 - 84 - 100 - 104 - 8;
+    for (int i = 0; i < 3; i++) {
+        items[count++] = (struct gui_item){ .name = ends[i].name, .role = GUI_ROLE_MENU_ITEM, .action = ends[i].action,
+            .x = at, .y = y + start_h() - START_BOTTOM + 15, .w = ends[i].w, .h = 42 };
+        at += ends[i].w + 4;
+    }
     return count;
 }
 
 void start_open(void) {
+    query[0] = '\0';
+    search();
     start_open_now = true;
     start_closing = false;
     start_anim_start = now_ms;
@@ -241,7 +304,7 @@ bool start_animating(void) {
 }
 
 bool start_contains(int x, int y) {
-    return start_is_open() && x >= start_x() && x < start_x() + START_W && y >= start_y() && y < start_y() + START_H;
+    return start_is_open() && x >= start_x() && x < start_x() + START_W && y >= start_y() && y < start_y() + start_h();
 }
 
 void shell_draw_start(int focus, int hovered) {
@@ -250,43 +313,51 @@ void shell_draw_start(int focus, int hovered) {
     if (progress > 1000) progress = 1000;
     int amount = gui_ease_out(progress);
     if (start_closing) amount = 1000 - amount;
-    int slide = (1000 - amount) * 40 / 1000;   // slides up 40 pixels as it opens
+    int slide = (1000 - amount) * 56 / 1000;   // slides up as it opens
     int alpha = amount * 255 / 1000;
     if (alpha <= 0) return;
 
-    int x = start_x(), y = start_y() + slide;
-    if (alpha > 200) gui_shadow(&screen, x, y, START_W, START_H, 16);
-    gui_rounded_alpha(&screen, x, y, START_W, START_H, 12, theme->panel, alpha * 252 / 255);
-    if (alpha < 160) return;   // too faint to show details yet
+    int x = start_x(), y = start_y() + slide, h = start_h();
+    if (alpha > 200) gui_shadow(&screen, x, y, START_W, h, 28);
+    glass_draw(&screen, x, y, START_W, h, 12, alpha);
+    if (alpha < 130) return;   // too faint to show details yet
+    gui_outline(&screen, x, y, START_W, h, 12, 1, theme->panel_border);
+    int bar = y + h - START_BOTTOM;
+    gui_fill_alpha(&screen, x + 1, bar, START_W - 2, 1, theme->text, 24);
 
-    // Header: an avatar with your initial, and your name.
+    // Your initial and your name.
     char initial[2] = { user_name[0] != '\0' ? user_name[0] : 'A', '\0' };
     if (initial[0] >= 'a' && initial[0] <= 'z') initial[0] = (char)(initial[0] - 'a' + 'A');
-    gui_circle(&screen, x + 44, y + 46, 26, theme->accent2);
-    gui_text_centered(&screen, x + 44, y + 30, initial, 0xFFFFFF, 2);
-    gui_text_bold(&screen, x + 84, y + 24, user_name[0] != '\0' ? user_name : "Welcome", theme->text, 2);
-    gui_text(&screen, x + 86, y + 58, "AREOS launcher", theme->text_dim, 1);
-    gui_fill(&screen, x + 16, y + 86, START_W - 32, 1, theme->panel_border);
+    gui_circle(&screen, x + 44, bar + START_BOTTOM / 2, 17, theme->accent);
+    gui_text_bold(&screen, x + 44 - gui_text_bold_width(initial, 1) / 2, bar + START_BOTTOM / 2 - 8, initial, on_accent(), 1);
+    text_fitted(&screen, x + 72, bar + START_BOTTOM / 2 - 8, 190, user_name[0] != '\0' ? user_name : "Welcome", theme->text, 1);
 
-    struct gui_item items[MAX_LAUNCHABLES + 2];
-    int count = start_items(items, MAX_LAUNCHABLES + 2);
-    gui_fill(&screen, x + 16, start_y() + START_H - 68 + slide, START_W - 32, 1, theme->panel_border);
+    struct gui_item items[MAX_LAUNCHABLES + 4];
+    int count = start_items(items, MAX_LAUNCHABLES + 4);
+    if (found_count == 0) gui_text_centered(&screen, x + START_W / 2, y + START_TOP + 60, "No apps match that.", theme->text_dim, 1);
     for (int i = 0; i < count; i++) {
         struct gui_item *it = &items[i];
-        int iy = it->y + slide;
-        if (i == focus) {
-            gui_rounded(&screen, it->x, iy, it->w, it->h, 8, theme->selected);
-            gui_frame(&screen, it->x, iy, it->w, it->h, 2, theme->accent);
-        } else if (i == hovered) {
-            gui_rounded(&screen, it->x, iy, it->w, it->h, 8, theme->hover);
+        int iy = it->y + slide, kind = ACTION_KIND(it->action);
+        if (kind == A_SEARCH) {
+            gui_rounded(&screen, it->x, iy, it->w, it->h, 21, theme->background);
+            gui_outline(&screen, it->x, iy, it->w, it->h, 21, i == focus ? 2 : 1, i == focus ? theme->accent : theme->panel_border);
+            icon_draw(&screen, ICON_SEARCH, it->x + 14, iy + 12, 18);
+            gui_text(&screen, it->x + 44, iy + 13, query[0] ? query : "Type to search", query[0] ? theme->text : theme->text_dim, 1);
+            if (i == focus && now_ms % 1060 < 600) gui_fill(&screen, it->x + 45 + gui_text_width(query, 1), iy + 12, 2, 18, theme->accent);
+            continue;
         }
-        enum icon_kind icon;
-        int kind = ACTION_KIND(it->action);
-        if (kind == A_RESTART) icon = ICON_RESTART;
-        else if (kind == A_POWER_OFF) icon = ICON_POWER;
-        else icon = launchables[ACTION_INDEX(it->action)].icon;
-        icon_draw(&screen, icon, it->x + 8, iy + (it->h - 26) / 2, 26);
-        gui_text(&screen, it->x + 46, iy + (it->h - 16) / 2, it->name, theme->text, 1);
+        bool best = query[0] != '\0' && focus == 0 && i == 1 && kind == A_LAUNCH;      // what Enter would open
+        int lit = glide(0x57A00u + (uint32_t)it->action * 3u, i == focus || i == hovered || best ? 255 : 0);
+        if (lit > 0) gui_rounded_alpha(&screen, it->x, iy, it->w, it->h, 8, theme->text, lit * 26 / 255);
+        if (kind == A_LAUNCH) {
+            icon_draw(&screen, launchables[ACTION_INDEX(it->action)].icon, it->x + (it->w - 48) / 2, iy + 14 - lit * 2 / 255, 48);
+            int width = gui_text_width(it->name, 1);
+            text_fitted(&screen, it->x + (width < it->w ? (it->w - width) / 2 : 0), iy + 72, it->w, it->name, theme->text, 1);
+        } else {
+            icon_draw(&screen, kind == A_LOCK ? ICON_LOCK : (kind == A_RESTART ? ICON_RESTART : ICON_POWER), it->x + 10, iy + 11, 20);
+            gui_text(&screen, it->x + 38, iy + 13, it->name, theme->text, 1);
+        }
+        if (i == focus) draw_focus_ring(&screen, it->x, iy, it->w, it->h, 8);
     }
 }
 
@@ -399,36 +470,21 @@ bool quick_contains(int x, int y) {
     return quick_is_open() && x >= quick_x() && x < quick_x() + QUICK_W && y >= quick_y() && y < quick_y() + QUICK_H;
 }
 
-// A slider: a track, the filled part up to the value, and a round knob.
-static void draw_slider(struct gui_canvas *c, const struct gui_item *it, int permille, bool focused, bool hovered,
-                        int dy) {
-    int y = it->y + dy;
-    gui_text(c, it->x, y - 20, it->name, theme->text, 1);
-    if (it->value) gui_text(c, it->x + it->w - gui_text_width(it->value, 1), y - 20, it->value, theme->text_dim, 1);
-    int track_y = y + it->h / 2 - 2;
-    int knob_x = it->x + 10 + (it->w - 20) * permille / 1000;
-    gui_rounded(c, it->x + 4, track_y, it->w - 8, 5, 2, theme->panel_border);
-    gui_rounded(c, it->x + 4, track_y, knob_x - it->x - 4, 5, 2, theme->accent);
-    if (focused || hovered) gui_circle(c, knob_x, track_y + 2, 13, gui_blend(theme->panel, theme->accent, 70));
-    gui_circle(c, knob_x, track_y + 2, 9, theme->accent);
-    gui_circle(c, knob_x, track_y + 2, 4, theme->panel);
-    if (focused) gui_frame(c, it->x - 4, y - 2, it->w + 8, it->h + 4, 2, theme->accent);
-}
-
 void shell_draw_quick(int focus, int hovered) {
     if (!quick_open_now) return;
     int progress = (int)((now_ms - quick_anim_start) * 1000 / QUICK_ANIM_MS);
     if (progress > 1000) progress = 1000;
     int amount = gui_ease_out(progress);
     if (quick_closing) amount = 1000 - amount;
-    int slide = (1000 - amount) * 40 / 1000;
+    int slide = (1000 - amount) * 56 / 1000;
     int alpha = amount * 255 / 1000;
     if (alpha <= 0) return;
 
     int x = quick_x(), y = quick_y() + slide;
-    if (alpha > 200) gui_shadow(&screen, x, y, QUICK_W, QUICK_H, 16);
-    gui_rounded_alpha(&screen, x, y, QUICK_W, QUICK_H, 12, theme->panel, alpha * 252 / 255);
-    if (alpha < 160) return;
+    if (alpha > 200) gui_shadow(&screen, x, y, QUICK_W, QUICK_H, 28);
+    glass_draw(&screen, x, y, QUICK_W, QUICK_H, 12, alpha);
+    if (alpha < 130) return;
+    gui_outline(&screen, x, y, QUICK_W, QUICK_H, 12, 1, theme->panel_border);
 
     gui_text_bold(&screen, x + 16, y + 18, "Quick settings", theme->text, 1);
     struct gui_item items[12];
@@ -437,26 +493,26 @@ void shell_draw_quick(int focus, int hovered) {
         struct gui_item *it = &items[i];
         int iy = it->y + slide;
         if (it->role == GUI_ROLE_SWITCH) {
-            uint32_t fill = it->checked ? theme->accent : (i == hovered ? theme->hover : theme->background);
-            uint32_t ink = it->checked ? (light_mode ? 0xFFFFFF : 0x06120C) : theme->text;
-            gui_rounded(&screen, it->x, iy, it->w, it->h, 10, fill);
+            int on = glide(0x90000u + (uint32_t)it->action, it->checked ? 255 : 0), lit = glide(0x91000u + (uint32_t)it->action, i == hovered ? 255 : 0);
+            uint32_t rest = gui_blend(theme->panel, theme->text, 18 + lit * 20 / 255);
+            uint32_t ink = gui_blend(theme->text, on_accent(), on);
+            gui_rounded(&screen, it->x, iy, it->w, it->h, 9, gui_blend(rest, gui_blend(theme->accent, 0xFFFFFF, lit * 40 / 255), on));
+            if (on < 128) gui_outline(&screen, it->x, iy, it->w, it->h, 9, 1, gui_blend(theme->panel, theme->text, 40));
             gui_text_bold(&screen, it->x + 14, iy + 12, it->name, ink, 1);
-            gui_text(&screen, it->x + 14, iy + 34, it->checked ? "On" : "Off", ink, 1);
-            if (i == focus) gui_frame(&screen, it->x - 3, iy - 3, it->w + 6, it->h + 6, 2, theme->accent2);
+            gui_text(&screen, it->x + 14, iy + 33, it->checked ? "On" : "Off", ink, 1);
+            if (i == focus) gui_outline(&screen, it->x - 3, iy - 3, it->w + 6, it->h + 6, 12, 2, theme->accent);
         } else if (it->role == GUI_ROLE_SLIDER) {
             int permille = ACTION_INDEX(it->action) == Q_VOLUME ? volume_level() * 10
                                                                : (speech_speed() - 50) * 1000 / 250;
-            draw_slider(&screen, it, permille, i == focus, i == hovered, slide);
+            struct gui_item moved = *it;
+            moved.y = iy;
+            draw_slider(&screen, &moved, permille, i == focus, i == hovered);
         } else {
             struct gui_item moved = *it;
             moved.y = iy;
             draw_window_item(&screen, &moved, i == focus, i == hovered);
         }
     }
-}
-
-void shell_draw_slider(struct gui_canvas *c, const struct gui_item *it, int permille, bool focused, bool hovered) {
-    draw_slider(c, it, permille, focused, hovered, 0);
 }
 
 // ---- Notifications ("toasts") ----
@@ -498,14 +554,15 @@ void toast_draw(void) {
     else shown = 1000 - gui_ease_out((int)((t - TOAST_IN_MS - TOAST_STAY_MS) * 1000 / TOAST_IN_MS));
     int x = screen.width - (TOAST_W + 16) * shown / 1000;
     int y = screen.height - TASKBAR_H - TOAST_H - 16;
-    gui_shadow(&screen, x, y, TOAST_W, TOAST_H, 10);
-    gui_rounded(&screen, x, y, TOAST_W, TOAST_H, 12, theme->panel);
-    gui_fill(&screen, x, y + 12, 4, TOAST_H - 24, theme->accent);
+    gui_shadow(&screen, x, y, TOAST_W, TOAST_H, 22);
+    glass_draw(&screen, x, y, TOAST_W, TOAST_H, 10, 255);
+    gui_outline(&screen, x, y, TOAST_W, TOAST_H, 10, 1, theme->panel_border);
     icon_draw(&screen, ICON_LOGO, x + 14, y + 14, 48);
-    gui_text_bold(&screen, x + 74, y + 16, "AREOS", theme->accent, 1);
-    gui_text_wrapped(&screen, x + 74, y + 38, TOAST_W - 90, toast_text, theme->text, 1);
+    gui_text_bold(&screen, x + 76, y + 14, "AREOS", theme->accent, 1);
+    gui_text_wrapped(&screen, x + 76, y + 35, TOAST_W - 90, toast_text, theme->text, 1);
 }
 
 void shell_init(void) {
+    search();
     update_clock();
 }

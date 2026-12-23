@@ -35,6 +35,15 @@ void gui_text_centered(struct gui_canvas *c, int center_x, int y, const char *te
 int gui_text_wrapped(struct gui_canvas *c, int x, int y, int max_width, const char *text,
                      uint32_t color, int scale);
 
+// Better letters than the built-in ones, if an app has some. `scale` 1 is normal
+// text in a line 16 pixels tall, 2 is a heading twice as tall, and so on.
+struct gui_letters {
+    void (*draw)(struct gui_canvas *c, int x, int y, const char *text, uint32_t color, int scale, bool bold);
+    int (*width)(const char *text, int scale, bool bold);
+};
+extern const struct gui_letters *gui_letters;    // NULL: the built-in 8x16 letters
+int gui_text_bold_width(const char *text, int scale);
+
 // Slightly heavier text (drawn twice, one pixel apart), for titles.
 void gui_text_bold(struct gui_canvas *c, int x, int y, const char *text, uint32_t color, int scale);
 
@@ -54,6 +63,8 @@ static inline uint32_t gui_blend(uint32_t bottom, uint32_t top, int alpha) {
 void gui_fill_alpha(struct gui_canvas *c, int x, int y, int w, int h, uint32_t color, int alpha);
 void gui_rounded(struct gui_canvas *c, int x, int y, int w, int h, int radius, uint32_t color);
 void gui_rounded_alpha(struct gui_canvas *c, int x, int y, int w, int h, int radius, uint32_t color, int alpha);
+// Just the edge of a rounded box.
+void gui_outline(struct gui_canvas *c, int x, int y, int w, int h, int radius, int thickness, uint32_t color);
 void gui_circle(struct gui_canvas *c, int center_x, int center_y, int radius, uint32_t color);
 void gui_ring(struct gui_canvas *c, int center_x, int center_y, int radius, int thickness, uint32_t color);
 void gui_line(struct gui_canvas *c, int x0, int y0, int x1, int y1, int thickness, uint32_t color);
@@ -68,6 +79,14 @@ void gui_blit(struct gui_canvas *to, int x, int y, const struct gui_canvas *from
 // Used for animations (zooming and fading windows).
 void gui_blit_scaled(struct gui_canvas *to, int x, int y, int w, int h,
                      const struct gui_canvas *from, int alpha);
+
+// The same, with rounded corners.
+void gui_blit_rounded(struct gui_canvas *to, int x, int y, int w, int h, const struct gui_canvas *from,
+                      int radius, int alpha);
+
+// Copy a w x h part of a canvas, starting at (from_x, from_y) in it.
+void gui_blit_part(struct gui_canvas *to, int x, int y, int w, int h, const struct gui_canvas *from,
+                   int from_x, int from_y, int radius, int alpha);
 
 // Ease-out curve for animations: progress 0..1000 -> smoothed 0..1000.
 int gui_ease_out(int progress);
