@@ -250,6 +250,8 @@ static void load_launchables(void) {
     add_launchable("Paint", ICON_PAINT, LAUNCH_WINDOW, WIN_PAINT, "", true);
     add_launchable("Files", ICON_FILES, LAUNCH_WINDOW, WIN_FILES, "", true);
     add_launchable("Browser", ICON_BROWSER, LAUNCH_WINDOW, WIN_BROWSER, "", true);
+    add_launchable("Countdown", ICON_COUNTDOWN, LAUNCH_WINDOW, WIN_COUNTDOWN, "", true);
+    add_launchable("Hello", ICON_HELLO, LAUNCH_WINDOW, WIN_HELLO, "", true);
     // Every .arx app on the disc (except this desktop).
     char file[40];
     for (int i = 0; areos_app_name(i, file, sizeof(file)); i++) {
@@ -259,7 +261,8 @@ static void load_launchables(void) {
         int length = text_length(label);
         if (length > 4 && text_equal(label + length - 4, ".arx")) label[length - 4] = '\0';
         if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 'a' + 'A');
-        // The test programs are for the command line.
+        // The test programs are for the command line, and these two have windows now.
+        if (text_equal(file, "hello.arx") || text_equal(file, "countdown.arx")) continue;
         if (text_equal(file, "jstest.arx") || text_equal(file, "oops.arx")) continue;
         add_launchable(label, icon_for_app(label), LAUNCH_APP, i, file, true);
     }

@@ -34,6 +34,8 @@ const struct window_app *window_app_for(enum window_kind kind) {
     case WIN_BROWSER:    return &app_browser;
     case WIN_FILES:      return &app_files;
     case WIN_PAINT:      return &app_paint;
+    case WIN_HELLO:      return &app_hello;
+    case WIN_COUNTDOWN:  return &app_countdown;
     default:             return &app_about;
     }
 }

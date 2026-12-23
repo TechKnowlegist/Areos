@@ -177,7 +177,7 @@ bool menu_contains(int x, int y);
 int menu_items(struct gui_item *items, int max);
 void menu_draw(int focus, int hovered);
 
-enum window_kind { WIN_SETTINGS, WIN_ABOUT, WIN_CALCULATOR, WIN_NOTES, WIN_BROWSER, WIN_FILES, WIN_PAINT, WIN_COUNT };
+enum window_kind { WIN_SETTINGS, WIN_ABOUT, WIN_CALCULATOR, WIN_NOTES, WIN_BROWSER, WIN_FILES, WIN_PAINT, WIN_HELLO, WIN_COUNTDOWN, WIN_COUNT };
 
 #define TITLE_BAR_H 40
 #define TITLE_ITEMS 3          // Minimize, Maximize and Close come last in a window's items
@@ -251,7 +251,7 @@ struct window_app {
     void (*tick)(void);                    // called every frame while open (optional)
 };
 
-extern const struct window_app app_settings, app_about, app_calculator, app_notes, app_browser, app_files, app_paint;
+extern const struct window_app app_settings, app_about, app_calculator, app_notes, app_browser, app_files, app_paint, app_hello, app_countdown;
 const struct window_app *window_app_for(enum window_kind kind);
 
 // Where in a slider the mouse clicked, 0 (left end) to 1000 (right end),
