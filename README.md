@@ -163,7 +163,7 @@ The script notices and uses the ARM version. For full speed it needs two things,
 1. The ARM build of QEMU, from MSYS2. In a normal PowerShell:
 
        winget install --id MSYS2.MSYS2 -e
-       C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu'
+       C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu mingw-w64-clang-aarch64-ncurses'
 
 2. Windows' Hypervisor Platform, from an **administrator** PowerShell, then restart:
 

@@ -141,7 +141,7 @@ if ($arm) {
     $getQemu = @(
         "The best one comes from MSYS2. In a normal PowerShell, run these two:",
         "    winget install --id MSYS2.MSYS2 -e",
-        "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu'",
+        "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu mingw-w64-clang-aarch64-ncurses'",
         "then run this again."
     )
     $places = @("C:\msys64\clangarm64\bin", "$env:ProgramFiles\qemu", "$env:LOCALAPPDATA\Programs\qemu", "${env:ProgramFiles(x86)}\qemu")
@@ -172,9 +172,8 @@ if ($arm) {
     }
     if ($broken) {
         $getQemu = @(
-            "MSYS2's QEMU needs its other parts updated too. Run this twice, because the first",
-            "time may only update MSYS2 itself:",
-            "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm'",
+            "MSYS2's QEMU is missing some of its parts. This gets them:",
+            "    C:\msys64\usr\bin\bash.exe -lc 'pacman -Syu --noconfirm mingw-w64-clang-aarch64-qemu mingw-w64-clang-aarch64-ncurses'",
             "then run this again."
         )
     }
