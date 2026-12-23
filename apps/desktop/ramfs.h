@@ -14,7 +14,7 @@
 #define RAMFS_NAME_MAX 128         // longest name, with room for the end
 #define RAMFS_MAX_NODES 4096
 #define RAMFS_PATH_MAX 512
-#define RAMFS_MAX_FILE 1048576     // biggest file ramfs_data and ramfs_write handle, in bytes
+#define RAMFS_MAX_FILE 2097152     // biggest file ramfs_data and ramfs_write handle, in bytes
 #define RAMFS_MAX_TOTAL (4 * 1024 * 1024)   // when kept in memory
 
 enum {

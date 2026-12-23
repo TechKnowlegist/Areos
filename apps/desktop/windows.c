@@ -33,6 +33,7 @@ const struct window_app *window_app_for(enum window_kind kind) {
     case WIN_NOTES:      return &app_notes;
     case WIN_BROWSER:    return &app_browser;
     case WIN_FILES:      return &app_files;
+    case WIN_PAINT:      return &app_paint;
     default:             return &app_about;
     }
 }
@@ -50,6 +51,9 @@ void windows_init(void) {
         w->icon = app->icon;
         w->w = app->width;
         w->h = app->height + TITLE_BAR_H;
+        // Never bigger than the screen.
+        if (app->resizable && w->w > screen.width) w->w = screen.width;
+        if (app->resizable && w->h > screen.height - TASKBAR_H) w->h = screen.height - TASKBAR_H;
         w->canvas.width = w->w;
         w->canvas.height = w->h;
         // Windows that can be maximized get a canvas big enough for the whole screen.

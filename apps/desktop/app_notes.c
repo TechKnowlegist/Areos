@@ -43,6 +43,8 @@ static char field_label[40];
 
 static bool has_file(void) { return file_id >= 0 && ramfs_valid(file_id) && ramfs_uid(file_id) == file_uid; }
 
+bool notes_unsaved(void) { return unsaved && length > 0; }
+
 static const int widths[6] = { 0, 90, 110, 80, 150, 190 };
 
 static int button_rows(void) {

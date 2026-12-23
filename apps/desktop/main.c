@@ -55,6 +55,7 @@ static enum window_kind hover_window = WIN_SETTINGS;
 static uint8_t mouse_buttons = 0;
 static struct window *dragging = NULL;
 static int drag_dx, drag_dy;
+static struct window *drawing = NULL;    // the mouse button is held on this window's canvas
 static uint64_t last_click_ms = 0;
 static int last_click_icon = -1;
 
@@ -232,6 +233,7 @@ static void add_launchable(const char *label, enum icon_kind icon, enum launch_t
 static void load_launchables(void) {
     add_launchable("Calculator", ICON_CALCULATOR, LAUNCH_WINDOW, WIN_CALCULATOR, "", true);
     add_launchable("Notes", ICON_NOTES, LAUNCH_WINDOW, WIN_NOTES, "", true);
+    add_launchable("Paint", ICON_PAINT, LAUNCH_WINDOW, WIN_PAINT, "", true);
     add_launchable("Files", ICON_FILES, LAUNCH_WINDOW, WIN_FILES, "", true);
     add_launchable("Browser", ICON_BROWSER, LAUNCH_WINDOW, WIN_BROWSER, "", true);
     // Every .arx app on the disc (except this desktop).
@@ -392,9 +394,27 @@ static void open_window_announced(enum window_kind kind) {
     announce_focus();
 }
 
+// Leaving the desktop forgets anything that isn't saved, so say so first.
+// Doing the same thing again within ten seconds goes ahead anyway.
+static bool unsaved_warning(void) {
+    static uint64_t warned_at = 0;
+    if (!notes_unsaved() && !paint_unsaved()) return false;
+    if (warned_at != 0 && now_ms - warned_at < 10000) return false;
+    warned_at = now_ms;
+    const char *what = notes_unsaved() && paint_unsaved() ? "Notes and Paint have work that isn't saved."
+                     : notes_unsaved() ? "Notes has a note that isn't saved." : "Paint has a drawing that isn't saved.";
+    gui_line_start();
+    gui_line_add(what);
+    gui_line_add(" Save it first, or do that again to lose it and carry on.");
+    gui_line_say();
+    toast_show(what);
+    return true;
+}
+
 void launch(int index) {
     if (index < 0 || index >= launchable_count) return;
     struct launchable *l = &launchables[index];
+    if (l->type != LAUNCH_WINDOW && unsaved_warning()) return;
     if (start_is_open()) start_close();
     switch (l->type) {
     case LAUNCH_WINDOW:
@@ -419,6 +439,7 @@ void launch(int index) {
 
 // Run a program by name or path, giving it something to open ("" for nothing).
 bool launch_file(const char *program, const char *argument) {
+    if (unsaved_warning()) return true;
     areos_set_argument(argument);
     if (!areos_launch(program, true)) {
         areos_set_argument("");
@@ -528,10 +549,12 @@ static void choose_action(int action) {
         focus_after_window_change();
         break;
     case A_RESTART:
+        if (unsaved_warning()) break;
         gui_announce("Restarting.");
         areos_restart();
         break;
     case A_POWER_OFF:
+        if (unsaved_warning()) break;
         gui_announce("Turning off. Goodbye!");
         areos_power_off();
         break;
@@ -919,6 +942,7 @@ static void handle_click(void) {
                 }
                 click_x = mouse_x - w->x;
                 click_y = mouse_y - w->y - TITLE_BAR_H;
+                if (items[index].role == GUI_ROLE_CANVAS) drawing = w;
                 choose_action(items[index].action);
                 slider_click = -1;
                 click_x = click_y = -1;
@@ -977,6 +1001,12 @@ static void handle_mouse(struct areos_mouse_event *e) {
     if (setup_active()) {
         setup_mouse_move();
         if (left && !was_left) setup_click();
+        return;
+    }
+    if (drawing != NULL) {
+        window_context(drawing);
+        window_app_for(drawing->kind)->drag(mouse_x - drawing->x, mouse_y - drawing->y - TITLE_BAR_H, left);
+        if (!left) drawing = NULL;
         return;
     }
     if (dragging != NULL) {

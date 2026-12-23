@@ -2,7 +2,7 @@
 // documents, copy, move, rename and delete them, and open them.
 //
 // What opening does depends on the kind of file: programs (.arx) run, Doom
-// games (.wad) open in Doom, and text opens in Notes.
+// games (.wad) open in Doom, pictures open in Paint, and text opens in Notes.
 //
 // Keyboard: Up and Down choose, Enter opens, Backspace goes up a folder,
 // F4 renames, Delete deletes (press it twice), Ctrl+C copies, Ctrl+X cuts,
@@ -57,7 +57,7 @@ static bool ends_with(const char *name, const char *ending) {
     return true;
 }
 
-enum file_kind { KIND_FOLDER, KIND_APP, KIND_DOOM, KIND_TEXT, KIND_OTHER };
+enum file_kind { KIND_FOLDER, KIND_APP, KIND_DOOM, KIND_TEXT, KIND_PICTURE, KIND_OTHER };
 
 static enum file_kind kind_of(int id) {
     static const char *const text_endings[] = {
@@ -67,6 +67,7 @@ static enum file_kind kind_of(int id) {
     const char *name = ramfs_name(id);
     if (ends_with(name, ".arx")) return KIND_APP;
     if (ends_with(name, ".wad")) return KIND_DOOM;
+    if (ends_with(name, ".png") || ends_with(name, ".jpg") || ends_with(name, ".jpeg") || ends_with(name, ".bmp") || ends_with(name, ".gif")) return KIND_PICTURE;
     for (unsigned i = 0; i < sizeof(text_endings) / sizeof(text_endings[0]); i++) if (ends_with(name, text_endings[i])) return KIND_TEXT;
     return KIND_OTHER;
 }
@@ -77,6 +78,7 @@ static const char *kind_words(int id) {
     case KIND_APP:    return "app";
     case KIND_DOOM:   return "Doom game";
     case KIND_TEXT:   return "document";
+    case KIND_PICTURE: return "picture";
     default:          return "file";
     }
 }
@@ -247,6 +249,14 @@ static void draw_doc_icon(struct gui_canvas *c, int x, int y) {
     gui_fill(c, x + 6, y + 13, 5, 1, 0x888888);
 }
 
+static void draw_picture_icon(struct gui_canvas *c, int x, int y) {
+    gui_rounded(c, x, y + 1, 20, 16, 2, 0xF4F4F4);
+    gui_fill(c, x + 2, y + 3, 16, 12, 0x4FC3F7);
+    gui_circle(c, x + 14, y + 6, 2, 0xFFE600);
+    gui_line(c, x + 3, y + 13, x + 8, y + 8, 2, 0x0B7A2B);
+    gui_line(c, x + 8, y + 8, x + 13, y + 13, 2, 0x0B7A2B);
+}
+
 static void draw_app_icon(struct gui_canvas *c, int x, int y) {
     gui_rounded(c, x + 1, y, 18, 18, 5, theme->accent);
     gui_fill(c, x + 6, y + 5, 8, 8, theme->background);
@@ -300,6 +310,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         int y = LIST_Y + 4 + r * ROW_H;
         if (idx == sel) gui_rounded(c, LIST_X + 4, y, list_w - 8, ROW_H - 2, 6, theme->selected);
         if (ramfs_is_dir(id)) draw_folder_icon(c, LIST_X + 12, y + 3); else if (kind_of(id) == KIND_APP || kind_of(id) == KIND_DOOM) draw_app_icon(c, LIST_X + 12, y + 3);
+        else if (kind_of(id) == KIND_PICTURE) draw_picture_icon(c, LIST_X + 12, y + 3);
         else draw_doc_icon(c, LIST_X + 12, y + 3);
         bool cut = held_cut && holding() && id == held_id;
         // Leave room for the date and size columns; long names end in "...".
@@ -383,6 +394,9 @@ static void open_selected(void) {
     case KIND_DOOM:
         ramfs_path(id, path, sizeof(path));
         if (!ramfs_on_disk() || !launch_file("doom.arx", path)) gui_announce("Doom couldn't be opened.");
+        break;
+    case KIND_PICTURE:
+        paint_open_file(id);
         break;
     default:
         if (looks_like_text(id)) notes_open_file(id);

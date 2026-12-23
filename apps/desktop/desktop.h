@@ -46,7 +46,7 @@ void request_redraw(void);
 enum icon_kind {
     ICON_PROGRAM, ICON_SETTINGS, ICON_ABOUT, ICON_TERMINAL, ICON_CALCULATOR, ICON_NOTES,
     ICON_STARFIELD, ICON_HELLO, ICON_COUNTDOWN, ICON_OOPS, ICON_POWER, ICON_RESTART, ICON_LOGO,
-    ICON_BROWSER, ICON_QUICK, ICON_FILES, ICON_DOOM,
+    ICON_BROWSER, ICON_QUICK, ICON_FILES, ICON_DOOM, ICON_PAINT,
 };
 
 void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int size);
@@ -114,7 +114,7 @@ void announce_item(struct gui_item *items, int count, int focus);
 
 // ---- Windows ----
 
-enum window_kind { WIN_SETTINGS, WIN_ABOUT, WIN_CALCULATOR, WIN_NOTES, WIN_BROWSER, WIN_FILES, WIN_COUNT };
+enum window_kind { WIN_SETTINGS, WIN_ABOUT, WIN_CALCULATOR, WIN_NOTES, WIN_BROWSER, WIN_FILES, WIN_PAINT, WIN_COUNT };
 
 #define TITLE_BAR_H 40
 #define TITLE_ITEMS 3          // Minimize, Maximize and Close come last in a window's items
@@ -177,10 +177,11 @@ struct window_app {
     bool (*key)(struct areos_key_event *e, struct gui_item *items, int count, int *focus);
     void (*choose)(int content_index);     // an item with A_CONTENT was chosen
     void (*opened)(void);                  // just opened (optional)
+    void (*drag)(int x, int y, bool held); // after pressing on a canvas: the mouse moved, or let go (optional)
     void (*tick)(void);                    // called every frame while open (optional)
 };
 
-extern const struct window_app app_settings, app_about, app_calculator, app_notes, app_browser, app_files;
+extern const struct window_app app_settings, app_about, app_calculator, app_notes, app_browser, app_files, app_paint;
 const struct window_app *window_app_for(enum window_kind kind);
 
 // Where in a slider the mouse clicked, 0 (left end) to 1000 (right end),
@@ -192,10 +193,13 @@ extern int slider_step;
 
 // Handy for apps: open a window and move keyboard focus into it.
 void open_window(enum window_kind kind);
-void settings_show_page(int page);
+void settings_show_page(int page);    // Settings window, on one of its pages
 void notes_open_file(int id);         // load a file into Notes and show it
 void notes_file_deleted(int id);      // Files is about to delete this (so Notes lets go of it)
-int files_current_dir(void);          // the folder Files is showing   // Settings window, on one of its pages
+bool notes_unsaved(void);             // typed something that isn't saved?
+void paint_open_file(int id);         // open a picture in Paint
+bool paint_unsaved(void);             // drawn something that isn't saved?
+int files_current_dir(void);          // the folder Files is showing
 
 // Shared drawing for buttons and radio buttons inside windows.
 void draw_window_item(struct gui_canvas *c, const struct gui_item *item, bool focused, bool hovered);

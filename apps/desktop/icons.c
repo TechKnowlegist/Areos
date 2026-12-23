@@ -151,6 +151,18 @@ void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int s) {
         gui_circle(c, cx, cy, s / 24 + 1, WHITE);
         break;
 
+    case ICON_PAINT:
+        // A palette with blobs of paint, and a brush.
+        tile(c, x, y, s, 0x15202B);
+        gui_circle(c, cx, cy + s / 24, s * 32 / 100, 0xF3E3C3);
+        gui_circle(c, cx + s / 8, cy + s / 6, s / 14 + 1, 0x15202B);
+        gui_circle(c, cx - s / 6, cy + s / 7, s / 14 + 1, 0xFF4040);
+        gui_circle(c, cx - s / 5, cy - s / 24, s / 14 + 1, 0x00D050);
+        gui_circle(c, cx - s / 14, cy - s / 6, s / 14 + 1, 0x2060FF);
+        gui_line(c, x + s * 84 / 100, y + s * 14 / 100, cx + s / 12, cy, line + 2, 0xB5743A);
+        gui_circle(c, cx + s / 14, cy + s / 50, s / 16 + 1, 0xB040FF);
+        break;
+
     case ICON_HELLO:
         tile(c, x, y, s, 0x2A78B0);
         gui_rounded(c, x + s / 6, y + s / 5, s * 2 / 3, s * 2 / 5, s / 8, WHITE);

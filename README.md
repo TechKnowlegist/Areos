@@ -37,7 +37,7 @@ The goals:
 Later:
 - [x] Setup screens (welcome, name, language, dark/light, accessibility)
 - [x] Desktop and GUI, first version (app tiles, windows, mouse, clock)
-- [x] Real desktop: space wallpapers, taskbar, Start menu, movable windows, animations, Calculator and Notes
+- [x] Real desktop: space wallpapers, taskbar, Start menu, movable windows, animations, Calculator, Notes and Paint
 - [x] A disk: files, settings and saved games are kept
 - [x] Runs on ARM (like Snapdragon laptops) as well as PCs
 - [x] Built-in screen reader: AREOS reads everything out loud (sound card driver + the Flite voice)
@@ -63,7 +63,7 @@ AREOS runs `.arx` programs, each walled off in its own memory so a crashing app 
 
 AREOS starts with a few setup screens, then opens the desktop: a space wallpaper with your apps as icons, a taskbar along the bottom with the Start button and a clock, and windows you can move, minimize and close. Pressing Enter through setup keeps the defaults (dark mode, English, detailed descriptions).
 
-Built in: **Calculator**, **Notes**, **Settings** (dark or light mode, three wallpapers: Nebula, Red planet, Plain) and **About AREOS**. Apps like Starfield open full screen, and the desktop comes back when they finish.
+Built in: **Calculator**, **Notes**, **Paint**, **Settings** (dark or light mode, three wallpapers: Nebula, Red planet, Plain) and **About AREOS**. Apps like Starfield open full screen, and the desktop comes back when they finish.
 
 The desktop has areas: the desktop icons, the taskbar, the Start menu and the front window.
 
@@ -177,9 +177,11 @@ The build recipe is `.github/workflows/build.yml`. It publishes every build as t
 - **Ctrl+C** copies, **Ctrl+X** cuts, **Ctrl+V** pastes, for files and whole folders.
 - **F4** renames (F2 is "where am I" everywhere), **Delete** deletes (press it twice; a folder goes with everything in it).
 - Type a letter to jump to the next name that starts with it. Tab reaches the buttons.
-- Opening depends on the file: `.arx` programs run, `.wad` files open in Doom, text opens in Notes.
+- Opening depends on the file: `.arx` programs run, `.wad` files open in Doom, pictures (PNG, JPEG, BMP, GIF) open in Paint, text opens in Notes.
 
 **Notes** is a text editor. Arrow keys move through the text and read it out, Ctrl+Left / Right move by word, Home / End go to the ends of a line, Ctrl+Home / End to the ends of the note, and clicking puts the cursor there. **Ctrl+S** saves (into Documents, unless Files is showing another folder).
+
+**Paint** is for drawing. The canvas starts black, and the White canvas switch turns it white without losing your drawing. There's a brush, an eraser, lines, boxes, ovals and fill, in four sizes and 14 colours. Hold the left mouse button and draw, or use the keyboard: on the canvas, arrow keys move a crosshair (Ctrl for one dot at a time) and Space puts the pen down or lifts it. **Ctrl+Z** undoes, **Ctrl+Y** redoes, and **Ctrl+S** saves a PNG in Pictures.
 
 At the command line: `files` (or `dir`, `ls`), `go` (`cd`), `show` (`cat`, `type`), `folder` (`mkdir`), `delete` (`del`, `rm`) and `disk` (`df`).
 
