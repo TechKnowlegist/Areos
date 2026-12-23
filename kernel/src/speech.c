@@ -365,7 +365,10 @@ static bool got_sound(const short *samples, int count, void *user) {
         }
         waiting_for_room = false;
         uint32_t n = (uint32_t)count < room ? (uint32_t)count : room;
-        sound_queue((const int16_t *)samples, n);
+        // Nobody may interrupt us between checking and adding, or old speech could slip in.
+        uint64_t flags = cpu_interrupts_save();
+        if (generation == speaking_generation) sound_queue((const int16_t *)samples, n);
+        cpu_interrupts_restore(flags);
         samples += n;
         count -= (int)n;
     }

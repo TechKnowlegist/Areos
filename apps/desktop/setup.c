@@ -277,7 +277,6 @@ void setup_mouse_move(void) {
         hovered = under;
         if (under >= 0) {
             gui_line_start();
-            gui_line_add("Mouse: ");
             gui_line_add(items[under].name);
             gui_line_say();
         }

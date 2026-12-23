@@ -8,6 +8,7 @@
 #     -Terminal   also show everything AREOS says as text in this window (for NVDA)
 #     -PC         use the PC version even on an ARM laptop
 #     -Slow       on ARM: don't use the real processor (try this if it won't start)
+#     -Sdl        on ARM: draw the window a different way (try it if the mouse feels slow)
 #     -WindowsQemu  use the Windows QEMU even if QEMU is installed in WSL
 #     -Iso PATH   start a disc image you already have, don't download
 #     -Repo NAME  another GitHub repository (default TechKnowlegist/areos)
@@ -18,6 +19,7 @@ param(
     [switch]$Terminal,
     [switch]$PC,
     [switch]$Slow,
+    [switch]$Sdl,
     [switch]$WindowsQemu,
     [string]$Iso,
     [string]$Repo = "TechKnowlegist/areos"
@@ -133,6 +135,37 @@ function Find-MissingDlls([string]$program) {
     return $missing
 }
 
+# Start QEMU and wait for it to finish. $script:code is how it ended.
+#
+# With -Terminal, QEMU writes AREOS's text to a file and we copy it to this window.
+# (QEMU can write here itself, but then all of AREOS, sound included, stops and
+# waits while Windows draws each letter.)
+function Start-Areos([string]$program, [string[]]$options) {
+    if (-not $Terminal) {
+        & $program @options -serial null | Out-Host
+        $script:code = $LASTEXITCODE
+        return
+    }
+    $log = Join-Path $folder "areos-text.log"
+    [System.IO.File]::WriteAllText($log, "")
+    $all = @($options + @("-serial", "file:$log") | ForEach-Object { if ($_ -match "\s") { "`"$_`"" } else { $_ } })
+    $running = Start-Process -FilePath $program -ArgumentList $all -NoNewWindow -PassThru
+    $null = $running.Handle      # or Windows forgets the exit code
+    $share = [System.IO.FileShare]"ReadWrite, Delete"
+    $text = New-Object System.IO.FileStream($log, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+    $bytes = New-Object byte[] 8192
+    do {
+        $ended = $running.HasExited
+        while (($n = $text.Read($bytes, 0, $bytes.Length)) -gt 0) {
+            [Console]::Write([System.Text.Encoding]::ASCII.GetString($bytes, 0, $n))
+        }
+        Start-Sleep -Milliseconds 50
+    } while (-not $ended)
+    $text.Close()
+    $running.WaitForExit()
+    $script:code = $running.ExitCode
+}
+
 # ---- ARM laptops: AREOS for ARM, running on the real processor ----
 if ($arm) {
     # There can be more than one QEMU on a computer. Look at all of them, and use
@@ -195,25 +228,26 @@ if ($arm) {
                 "-rtc", "base=localtime", "-nic", "user,model=e1000", "-name", "AREOS") + $diskArgs
     # AREOS draws its own mouse pointer, so hide the Windows one over it.
     $screens = (& $qemu -display help 2>&1 | Out-String)
-    if ($screens -match "(?m)^\s*gtk\s*$") { $common += @("-display", "gtk,show-cursor=off") }
+    if ($Sdl -and $screens -match "(?m)^\s*sdl\s*$") { $common += @("-display", "sdl,show-cursor=off") }
+    elseif ($screens -match "(?m)^\s*gtk\s*$") { $common += @("-display", "gtk,show-cursor=off") }
     elseif ($screens -match "(?m)^\s*sdl\s*$") { $common += @("-display", "sdl,show-cursor=off") }
     $drivers = (& $qemu -audiodev help 2>&1 | Out-String)
     $audio = $null
     foreach ($name in @("dsound", "sdl")) {
         if ($drivers -match "(?m)^\s*$name\s*$") { $audio = $name; break }
     }
-    if ($audio) { $common += @("-audiodev", "$audio,id=sound", "-device", "AC97,audiodev=sound") }
+    # A little more sound waiting on the Windows side, so short hiccups aren't heard.
+    if ($audio) { $common += @("-audiodev", "$audio,id=sound,out.buffer-length=150000", "-device", "AC97,audiodev=sound") }
     else { Write-Host "No sound driver found in this QEMU, so AREOS will start without sound." }
-    if ($Terminal) { $common += @("-serial", "stdio") }
 
     if ($fast) {
         Write-Host "Starting AREOS on your real processor..."
         $started = Get-Date
-        & $qemu -M "virt,gic-version=3" -accel whpx -cpu host @common
+        Start-Areos $qemu (@("-M", "virt,gic-version=3", "-accel", "whpx", "-cpu", "host") + $common)
         # If it gave up straight away, use the slower way instead.
-        if ($LASTEXITCODE -eq 0 -or ((Get-Date) - $started).TotalSeconds -gt 15) { exit }
+        if ($code -eq 0 -or ((Get-Date) - $started).TotalSeconds -gt 15) { exit }
         Write-Host ""
-        Write-Host "QEMU stopped straight away (exit code $LASTEXITCODE)."
+        Write-Host "QEMU stopped straight away (exit code $code)."
         Write-Host "If Windows Hypervisor Platform is off, turn it on once from an"
         Write-Host "administrator PowerShell, then restart the laptop:"
         Write-Host "    dism /online /enable-feature /featurename:HypervisorPlatform /all"
@@ -222,8 +256,7 @@ if ($arm) {
         Write-Host "Starting AREOS..."
     }
     $started = Get-Date
-    & $qemu -M "virt,gic-version=3" -accel tcg -cpu max @common
-    $code = $LASTEXITCODE
+    Start-Areos $qemu (@("-M", "virt,gic-version=3", "-accel", "tcg", "-cpu", "max") + $common)
     $seconds = [int]((Get-Date) - $started).TotalSeconds
     if ($code -ne 0) {
         Write-Host ""

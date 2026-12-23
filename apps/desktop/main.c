@@ -53,6 +53,7 @@ static int hover_index = -1;
 static enum window_kind hover_window = WIN_SETTINGS;
 
 static uint8_t mouse_buttons = 0;
+static bool pointer_moved = false;
 static struct window *dragging = NULL;
 static int drag_dx, drag_dy;
 static struct window *drawing = NULL;    // the mouse button is held on this window's canvas
@@ -852,7 +853,6 @@ static void describe_hover(void) {
         text_copy(last_name, name, sizeof(last_name));
         last_time = now_ms;
         gui_line_start();
-        gui_line_add("Mouse: ");
         gui_line_add(name);
         gui_line_say();
     }
@@ -992,7 +992,7 @@ static void handle_mouse(struct areos_mouse_event *e) {
     if (mouse_y < 0) mouse_y = 0;
     if (mouse_x >= screen.width) mouse_x = screen.width - 1;
     if (mouse_y >= screen.height) mouse_y = screen.height - 1;
-    request_redraw();
+    pointer_moved = true;     // anything else that changes asks for a redraw itself
 
     bool left = (e->buttons & AREOS_MOUSE_LEFT) != 0;
     bool was_left = (mouse_buttons & AREOS_MOUSE_LEFT) != 0;
@@ -1000,16 +1000,18 @@ static void handle_mouse(struct areos_mouse_event *e) {
 
     if (setup_active()) {
         setup_mouse_move();
-        if (left && !was_left) setup_click();
+        if (left && !was_left) { setup_click(); request_redraw(); }
         return;
     }
     if (drawing != NULL) {
         window_context(drawing);
+        request_redraw();
         window_app_for(drawing->kind)->drag(mouse_x - drawing->x, mouse_y - drawing->y - TITLE_BAR_H, left);
         if (!left) drawing = NULL;
         return;
     }
     if (dragging != NULL) {
+        request_redraw();
         if (!left) {
             // Let go at a screen edge: snap to it (left or right half, or maximize at the top).
             struct window *w = dragging;
@@ -1048,8 +1050,27 @@ static const char *pointer_rows[] = {
     "#........#", "#.....####", "#..#..#", "#.# #..#", "##  #..#", "#    #..#", "      ##",
 };
 
+// What was on the picture before the pointer was drawn over it, so the pointer
+// can move without everything else being drawn again.
+#define POINTER_MOST 64
+static uint32_t under[POINTER_MOST * POINTER_MOST];
+static int under_x = -1, under_y;
+
+static void copy_under(bool put_back) {
+    for (int y = 0; y < POINTER_MOST && under_y + y < screen.height; y++) {
+        uint32_t *row = screen.pixels + (size_t)(under_y + y) * (size_t)screen.width + under_x;
+        for (int x = 0; x < POINTER_MOST && under_x + x < screen.width; x++) {
+            if (put_back) row[x] = under[y * POINTER_MOST + x];
+            else under[y * POINTER_MOST + x] = row[x];
+        }
+    }
+}
+
 static void draw_pointer(void) {
     int size = 2 + mouse_size;   // pixels per dot: normal 2, large 3, extra large 4
+    under_x = mouse_x;
+    under_y = mouse_y;
+    copy_under(false);
     for (int row = 0; row < 16; row++) {
         for (int col = 0; pointer_rows[row][col] != '\0'; col++) {
             char p = pointer_rows[row][col];
@@ -1077,6 +1098,13 @@ static void draw(void) {
                          hover_area == AREA_QUICK ? hover_index : -1);
         toast_draw();
     }
+    draw_pointer();
+    areos_graphics_draw(screen.pixels, (uint32_t)screen.width, (uint32_t)screen.height);
+}
+
+// Only the pointer moved: put back what was under it, and draw it in its new place.
+static void draw_pointer_only(void) {
+    copy_under(true);
     draw_pointer();
     areos_graphics_draw(screen.pixels, (uint32_t)screen.width, (uint32_t)screen.height);
 }
@@ -1178,8 +1206,11 @@ int main(void) {
             request_redraw();
         }
         if (dirty || animating) {
-            dirty = false;
+            dirty = pointer_moved = false;
             draw();
+        } else if (pointer_moved) {
+            pointer_moved = false;
+            draw_pointer_only();
         }
         areos_sleep_ms(animating ? 4 : 15);
     }

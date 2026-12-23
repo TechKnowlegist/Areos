@@ -16,6 +16,8 @@
 
 #define FLAG_NOTHING_ARRIVED (1u << 4)
 #define FLAG_FULL            (1u << 5)
+#define FLAG_ALL_SENT        (1u << 7)
+#define ROOM                 16         // letters it can hold
 
 static volatile uint8_t *port = NULL;
 static char early[4096];
@@ -40,9 +42,17 @@ void serial_putc(char c) {
         if (early_count < sizeof(early)) early[early_count++] = c;
         return;
     }
-    while (mmio_read32(port + REG_FLAGS) & FLAG_FULL) {
-        // wait for room
+    // Asking the device anything is slow on a virtual machine, so ask once,
+    // then fill all the room it has before asking again.
+    static int room = 0;
+    if (room == 0) {
+        uint32_t flags;
+        while ((flags = mmio_read32(port + REG_FLAGS)) & FLAG_FULL) {
+            // wait for room
+        }
+        room = (flags & FLAG_ALL_SENT) ? ROOM : 1;
     }
+    room--;
     mmio_write32(port + REG_DATA, (uint8_t)c);
 }
 

@@ -10,6 +10,12 @@
 //
 // Sound waits in a "ring" (sound_queue adds to it); the timer tick moves
 // it into the card's buffers.
+//
+// How far ahead to stay? Some computers (Windows ones especially) take sound
+// in big gulps, and if the card reaches the end of what we've filled, it stops
+// and there's a gap. So every time that happens we stay further ahead. That
+// would make speech slow to start, so when there's something new to say, any
+// silence already waiting in the card's buffers is written over.
 
 #include "sound.h"
 #include "pci.h"
@@ -39,7 +45,11 @@
 #define BUFFER_COUNT   32
 #define BUFFER_FRAMES  768                      // 16 ms of stereo sound at 48 kHz
 #define BUFFER_SAMPLES (BUFFER_FRAMES * 2)      // left + right
-#define KEEP_AHEAD     3                        // buffers filled ahead of the card (~48 ms)
+#define AHEAD_START    6                        // buffers filled ahead of the card (~96 ms)
+#define AHEAD_MOST     14                       // never more than this (~224 ms)
+#define UNTOUCHABLE    2                        // the card may be about to play these: leave them be
+#define TICKS_APART    4                        // look at the card every 4 ms
+#define ENOUGH_SPEECH  256                      // samples of speech that fill one buffer
 
 struct buffer_entry {
     uint32_t address;     // physical address of the buffer
@@ -52,6 +62,8 @@ static uint16_t mixer, bus;               // the two port blocks
 static struct buffer_entry *list;         // the buffer descriptor list
 static int16_t *buffers[BUFFER_COUNT];
 static int last_filled;
+static int keep_ahead = AHEAD_START;
+static bool quiet[BUFFER_COUNT];          // nothing but silence in this buffer?
 
 // Speech waiting to be played: 16 kHz mono.
 #define RING_SIZE 32768                   // about 2 seconds
@@ -59,6 +71,7 @@ static int16_t ring[RING_SIZE];
 static volatile uint32_t ring_read = 0, ring_write = 0;
 static int16_t previous_sample = 0;       // for smoothing between samples
 static volatile bool flush_requested = false;
+static volatile uint64_t last_queued_ms = 0;
 
 // Sound from a program (a game, say): 48 kHz stereo, mixed in with speech.
 #define APP_RING_FRAMES 8192             // about a sixth of a second
@@ -121,7 +134,8 @@ bool sound_init(void) {
     outb(bus + PO_CONTROL, CONTROL_RESET);
     for (int tries = 0; tries < 1000 && (inb(bus + PO_CONTROL) & CONTROL_RESET); tries++) { }
     outl(bus + PO_BUFFER_LIST, (uint32_t)pmm_physical_address(list));
-    last_filled = KEEP_AHEAD;
+    for (int i = 0; i < BUFFER_COUNT; i++) quiet[i] = true;
+    last_filled = keep_ahead;
     outb(bus + PO_LAST_VALID, (uint8_t)last_filled);
     outb(bus + PO_CONTROL, CONTROL_RUN);
     ready = true;
@@ -147,6 +161,7 @@ void sound_queue(const int16_t *samples, uint32_t count) {
         w = (w + 1) % RING_SIZE;
     }
     ring_write = w;
+    last_queued_ms = timer_ms();
 }
 
 void sound_set_volume(int percent) {
@@ -162,16 +177,20 @@ void sound_set_volume(int percent) {
 }
 
 void sound_flush(void) {
+    ring_read = ring_write;      // what's in the card's buffers goes at the next tick
     flush_requested = true;
 }
 
 // Fill one card buffer: three output frames for every speech sample,
 // blending from the previous sample to the next so it sounds smooth.
-static void fill(int16_t *out) {
+// True if there was nothing to put in it.
+static bool fill(int16_t *out, bool with_speech) {
     uint32_t r = ring_read;
+    uint32_t end = with_speech ? ring_write : r;
+    bool nothing = r == end;
     for (int frame = 0; frame < BUFFER_FRAMES; frame += 3) {
         int32_t next = previous_sample;
-        if (r != ring_write) {
+        if (r != end) {
             next = ring[r];
             r = (r + 1) % RING_SIZE;
         } else {
@@ -198,25 +217,61 @@ static void fill(int16_t *out) {
         out[i * 2 + 1] = mix(out[i * 2 + 1], app_ring[at + 1]);
     }
     app_read = from + waiting;
+    return nothing && waiting == 0;
+}
+
+// Is there speech worth putting in a buffer? A full buffer of it, or whatever
+// is left once the speech engine has stopped adding more. (Half-filling one
+// in the middle of a word would make a click.)
+static bool speech_waiting(void) {
+    uint32_t waiting = (ring_write - ring_read) % RING_SIZE;
+    return waiting >= ENOUGH_SPEECH || (waiting > 0 && timer_ms() - last_queued_ms >= 12);
+}
+
+static int ahead_of(int current) {
+    return (last_filled - current) & 31;
 }
 
 void sound_tick(void) {
-    if (!ready) return;
-    if (flush_requested) {
-        flush_requested = false;
-        ring_read = ring_write;
-    }
+    static int ticks = 0;
+    if (!ready || ++ticks < TICKS_APART) return;
+    ticks = 0;
+
+    bool stopped = (inw(bus + PO_STATUS) & STATUS_HALTED) != 0;
     int current = inb(bus + PO_CURRENT) & 31;
-    // Keep KEEP_AHEAD buffers filled past the one playing now.
-    while (((last_filled - current) & 31) < KEEP_AHEAD) {
+    if (stopped) {
+        // It played everything we'd filled. Carry on from there, and stay
+        // further ahead from now on.
+        last_filled = current;
+        if (keep_ahead < AHEAD_MOST) keep_ahead += 2;
+    } else if (ahead_of(current) > AHEAD_MOST) {
+        last_filled = current;      // it got past us somehow: catch up
+    }
+    int filled_before = last_filled;
+
+    // Take back buffers the card hasn't got to yet: all the speech, if we've
+    // been told to be quiet, or silence, if there's now something to say.
+    bool hush = flush_requested, talk = speech_waiting();
+    flush_requested = false;
+    if (hush || talk) {
+        while (ahead_of(current) > UNTOUCHABLE && (hush || quiet[last_filled])) {
+            last_filled = (last_filled - 1) & 31;
+        }
+        if (last_filled != filled_before) previous_sample = buffers[last_filled][BUFFER_SAMPLES - 1];
+    }
+
+    bool changed = false;
+    while (ahead_of(current) < keep_ahead) {
         last_filled = (last_filled + 1) & 31;
-        fill(buffers[last_filled]);
+        quiet[last_filled] = fill(buffers[last_filled], speech_waiting());
+        changed = true;
+    }
+    // Tell the card once, after everything's ready. This also starts it again
+    // if it had stopped. (Pressing "run" again instead would send it round all
+    // the old buffers, repeating what was said before.)
+    if (stopped) outw(bus + PO_STATUS, 0x1C);    // clear its status flags
+    if (changed) {
         cpu_device_barrier();   // the sound must be in memory before we say so
         outb(bus + PO_LAST_VALID, (uint8_t)last_filled);
-    }
-    // If the card caught up and stopped, start it again.
-    if (inw(bus + PO_STATUS) & STATUS_HALTED) {
-        outw(bus + PO_STATUS, 0x1C);   // clear its status flags
-        outb(bus + PO_CONTROL, CONTROL_RUN);
     }
 }
