@@ -4,13 +4,14 @@
 // reads the whole note back line by line. Clearing asks you to press
 // Clear twice, so a note isn't wiped by accident.
 //
-// A note can be saved into the in-memory file system (ramfs), so it shows up in
-// Files and can be opened again. Ctrl+S saves. Files are kept while AREOS is on.
+// Arrow keys move through the text (and read it out), Home and End go to the
+// ends of a line, with Ctrl to the ends of the note. Click to put the cursor
+// somewhere. Ctrl+S saves, and saved notes show up in Files.
 
 #include "desktop.h"
 #include "ramfs.h"
 
-#define NOTE_MAX 4000
+#define NOTE_MAX 100000
 #define AREA_X 16
 #define AREA_Y 44
 #define AREA_W (content_w - 32)
@@ -21,6 +22,9 @@ static int button_rows(void);
 
 static char note[NOTE_MAX + 1];
 static int length = 0;
+static int cursor = 0;               // typing goes in front of this letter
+static int top_row = 0;              // the first line shown
+static int wanted_column = -1;       // moving up and down keeps to this column
 static bool clear_armed = false;     // Clear was pressed once; press again to really clear
 static char summary[48];             // "3 lines, 52 characters", for screen readers
 
@@ -34,7 +38,7 @@ static bool naming = false;          // typing a file name for Save as
 static char name_in[RAMFS_NAME_MAX];
 static int name_length = 0;
 static bool name_fresh = false;      // the suggested name is untouched: the first key replaces it
-static char header[120];
+static char header[RAMFS_NAME_MAX + 40];
 static char field_label[40];
 
 static bool has_file(void) { return file_id >= 0 && ramfs_valid(file_id) && ramfs_uid(file_id) == file_uid; }
@@ -98,6 +102,141 @@ static int build(struct gui_item *items, int max) {
     return 6;
 }
 
+// ---- Lines ----
+// The note is broken into screen lines: at new lines, and between words when a
+// line gets too wide.
+
+static int starts[NOTE_MAX + 2], ends[NOTE_MAX + 2];
+static int rows = 1;
+
+static int visible_lines(void) {
+    int n = (AREA_H - 20) / 18;
+    return n < 1 ? 1 : n;
+}
+
+static void lay_out(void) {
+    int columns = (AREA_W - 28) / 8;
+    if (columns > 250) columns = 250;
+    if (columns < 10) columns = 10;
+    int start = 0, space = -1;
+    rows = 0;
+    for (int i = 0; i <= length; i++) {
+        if (i == length || note[i] == '\n') {
+            starts[rows] = start; ends[rows] = i; rows++;
+            start = i + 1; space = -1;
+        } else if (i - start >= columns) {
+            int at = space > start ? space + 1 : i;     // after the last space, if there was one
+            starts[rows] = start; ends[rows] = at; rows++;
+            start = at; space = -1;
+        }
+        if (i < length && note[i] == ' ') space = i;
+    }
+}
+
+static int row_of(int place) {
+    int low = 0, high = rows - 1;
+    while (low < high) {        // the last line starting at or before `place`
+        int middle = (low + high + 1) / 2;
+        if (starts[middle] <= place) low = middle; else high = middle - 1;
+    }
+    return low;
+}
+
+static void say_row(int row) {
+    char text[260];
+    int n = ends[row] - starts[row];
+    if (n > 255) n = 255;
+    bool blank = true;
+    for (int k = 0; k < n; k++) { text[k] = note[starts[row] + k]; if (text[k] != ' ') blank = false; }
+    text[n] = '\0';
+    gui_announce(blank ? "blank" : text);
+}
+
+static void say_letter(void) {
+    if (cursor >= length) gui_announce("End of the note.");
+    else if (note[cursor] == '\n') gui_announce("End of the line.");
+    else gui_echo_char(note[cursor]);
+}
+
+static void insert(char c) {
+    if (length >= NOTE_MAX) { gui_announce("This note is full."); return; }
+    for (int i = length; i > cursor; i--) note[i] = note[i - 1];
+    note[cursor++] = c;
+    note[++length] = '\0';
+    unsaved = true;
+    wanted_column = -1;
+    clear_armed = new_armed = false;
+}
+
+static void remove_at(int place) {
+    for (int i = place; i < length; i++) note[i] = note[i + 1];
+    length--;
+    unsaved = true;
+    wanted_column = -1;
+}
+
+static void go_to_row(int row, bool say) {
+    int here = row_of(cursor);
+    if (wanted_column < 0) wanted_column = cursor - starts[here];
+    if (row < 0) row = 0;
+    if (row >= rows) row = rows - 1;
+    int last = ends[row];
+    // A line that was wrapped doesn't own the place just past its end.
+    if (last > starts[row] && last < length && note[last] != '\n') last--;
+    cursor = starts[row] + wanted_column;
+    if (cursor > last) cursor = last;
+    if (say) say_row(row);
+}
+
+static bool word_letter(char c) { return c != ' ' && c != '\n'; }
+
+static void say_word(void) {
+    char text[80];
+    int n = 0;
+    for (int i = cursor; i < length && word_letter(note[i]) && n < 79; i++) text[n++] = note[i];
+    text[n] = '\0';
+    gui_announce(n == 0 ? (cursor >= length ? "End of the note." : "blank") : text);
+}
+
+// Arrow keys and friends. True if it was one of them.
+static bool move_cursor(uint8_t key) {
+    lay_out();
+    int here = row_of(cursor);
+    switch (key) {
+    case AREOS_KEY_LEFT: case AREOS_KEY_RIGHT: {
+        int step = key == AREOS_KEY_LEFT ? -1 : 1;
+        if (ctrl_held && step > 0) {
+            while (cursor < length && word_letter(note[cursor])) cursor++;
+            while (cursor < length && !word_letter(note[cursor])) cursor++;
+        } else if (ctrl_held) {
+            while (cursor > 0 && !word_letter(note[cursor - 1])) cursor--;
+            while (cursor > 0 && word_letter(note[cursor - 1])) cursor--;
+        } else if (cursor + step >= 0 && cursor + step <= length) {
+            cursor += step;
+        }
+        wanted_column = -1;
+        if (ctrl_held) say_word(); else say_letter();
+        return true;
+    }
+    case AREOS_KEY_UP:        go_to_row(here - 1, true); return true;
+    case AREOS_KEY_DOWN:      go_to_row(here + 1, true); return true;
+    case AREOS_KEY_PAGE_UP:   go_to_row(here - visible_lines(), true); return true;
+    case AREOS_KEY_PAGE_DOWN: go_to_row(here + visible_lines(), true); return true;
+    case AREOS_KEY_HOME:
+        cursor = ctrl_held ? 0 : starts[here];
+        wanted_column = -1;
+        if (ctrl_held) say_row(0); else say_letter();
+        return true;
+    case AREOS_KEY_END:
+        if (ctrl_held) cursor = length;
+        else cursor = ends[here] > starts[here] && ends[here] < length && note[ends[here]] != '\n' ? ends[here] - 1 : ends[here];
+        wanted_column = -1;
+        if (ctrl_held) say_row(rows - 1); else say_letter();
+        return true;
+    }
+    return false;
+}
+
 static void draw(struct gui_canvas *c, struct gui_item *items, int count, int focus) {
     if (naming) {
         text_copy(header, "Save as: ", sizeof(header));
@@ -114,35 +253,26 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
     gui_rounded(c, AREA_X, AREA_Y, AREA_W, AREA_H, 8, theme->background);
     if (focus == TEXT_AREA) gui_frame(c, AREA_X, AREA_Y, AREA_W, AREA_H, 2, naming ? theme->text_dim : theme->accent);
 
-    // Break the note into screen lines (at newlines, and when a line gets too wide),
-    // then show the last ones that fit, so the newest typing is always visible.
-    int columns = (AREA_W - 24) / 8;
-    int visible_rows = (AREA_H - 20) / 18;
-    static int starts[NOTE_MAX + 2], ends[NOTE_MAX + 2];
-    int rows = 0, start = 0;
-    for (int i = 0; i <= length; i++) {
-        if (i == length || note[i] == '\n' || i - start >= columns) {
-            starts[rows] = start;
-            ends[rows] = i;
-            rows++;
-            start = (i < length && note[i] == '\n') ? i + 1 : i;
-        }
-    }
-    int first = rows > visible_rows ? rows - visible_rows : 0;
-    int cursor_x = AREA_X + 12, cursor_y = AREA_Y + 10;
-    for (int r = first; r < rows; r++) {
+    lay_out();
+    int visible = visible_lines();
+    int here = row_of(cursor);
+    if (here < top_row) top_row = here;
+    if (here >= top_row + visible) top_row = here - visible + 1;
+    if (top_row > rows - 1) top_row = rows - 1;
+    int cursor_x = AREA_X + 12 + (cursor - starts[here]) * 8;
+    int cursor_y = AREA_Y + 10 + (here - top_row) * 18;
+    for (int r = top_row; r < rows && r < top_row + visible; r++) {
         char text[256];
         int n = ends[r] - starts[r];
         if (n > 255) n = 255;
         for (int k = 0; k < n; k++) text[k] = note[starts[r] + k];
         text[n] = '\0';
-        int y = AREA_Y + 10 + (r - first) * 18;
-        gui_text(c, AREA_X + 12, y, text, theme->text, 1);
-        cursor_x = AREA_X + 12 + n * 8;
-        cursor_y = y;
+        gui_text(c, AREA_X + 12, AREA_Y + 10 + (r - top_row) * 18, text, theme->text, 1);
     }
-    if (length > 0 && note[length - 1] == '\n') {   // the cursor sits on the new empty line
-        cursor_x = AREA_X + 12;
+    if (rows > visible) {   // a thin scroll marker on the right
+        int track = AREA_H - 12, bar = track * visible / rows;
+        if (bar < 12) bar = 12;
+        gui_fill(c, AREA_X + AREA_W - 6, AREA_Y + 6 + (track - bar) * top_row / (rows - visible > 0 ? rows - visible : 1), 3, bar, theme->text_dim);
     }
     if (length == 0 && focus != TEXT_AREA) {
         gui_text(c, AREA_X + 12, AREA_Y + 10, "Type something...", theme->text_dim, 1);
@@ -169,7 +299,7 @@ static int save_dir(void) {
 }
 
 static void toast_saved(const char *name) {
-    char t[80];
+    char t[RAMFS_NAME_MAX + 20];
     text_copy(t, "Saved ", sizeof(t));
     text_append(t, name, sizeof(t));
     toast_show(t);
@@ -217,7 +347,7 @@ static void finish_save_as(void) {
     }
     file_id = id; file_uid = ramfs_uid(id);
     unsaved = false; naming = false;
-    char path[160];
+    char path[RAMFS_PATH_MAX];
     ramfs_path(id, path, sizeof(path));
     gui_line_start(); gui_line_add("Saved as "); gui_line_add(path); gui_line_add("."); gui_line_say();
     toast_saved(name);
@@ -242,22 +372,24 @@ void notes_open_file(int id) {
         return;
     }
     const char *data = ramfs_data(id);
-    int size = ramfs_size(id);
+    int size = (int)ramfs_size(id);
     length = 0;
-    bool cut = false;
+    cursor = 0; top_row = 0; wanted_column = -1;
+    bool cut = ramfs_size(id) > RAMFS_MAX_FILE, odd = false;
     for (int i = 0; i < size; i++) {
         char ch = data[i];
         if (ch == '\r') continue;
         if (ch == '\t') ch = ' ';
-        if (ch != '\n' && (ch < 32 || ch > 126)) ch = '?';
+        if (ch != '\n' && (ch < 32 || ch > 126)) { ch = '?'; odd = true; }
         if (length >= NOTE_MAX) { cut = true; break; }
         note[length++] = ch;
     }
     note[length] = '\0';
+    bool only_copy = cut || odd;   // saving this over the original would lose something
     clear_armed = new_armed = naming = false;
     unsaved = false;
-    file_id = cut ? -1 : id;
-    file_uid = cut ? 0 : ramfs_uid(id);
+    file_id = only_copy ? -1 : id;
+    file_uid = only_copy ? 0 : ramfs_uid(id);
     open_window(WIN_NOTES);
     windows[WIN_NOTES].focus = TEXT_AREA;
     gui_line_start();
@@ -265,8 +397,9 @@ void notes_open_file(int id) {
     update_summary();
     gui_line_add(summary); gui_line_add(".");
     if (cut) gui_line_add(" It was too long, so only the first part is here. Save as a new name to keep it.");
+    else if (odd) gui_line_add(" It has letters Notes can't show yet, so this is a copy. Saving asks for a new name, and your original stays safe.");
     gui_line_say();
-    if (cut) unsaved = true;
+    if (only_copy) unsaved = true;
 }
 
 // A file or folder is about to be deleted in Files.
@@ -300,41 +433,38 @@ static bool key(struct areos_key_event *e, struct gui_item *items, int count, in
         return false;
     }
     if (e->key == AREOS_KEY_BACKSPACE) {
-        if (length > 0) {
-            bool was_newline = note[length - 1] == '\n';
-            length--;
-            note[length] = '\0';
-            unsaved = true;
+        if (cursor > 0) {
+            bool was_newline = note[cursor - 1] == '\n';
+            remove_at(--cursor);
             if (was_newline) gui_announce("Joined lines.");
             else gui_echo_backspace();
             request_redraw();
         }
         return true;
     }
+    if (e->key == AREOS_KEY_DELETE) {
+        if (cursor < length) {
+            remove_at(cursor);
+            say_letter();
+            request_redraw();
+        }
+        return true;
+    }
     if (e->key == AREOS_KEY_ENTER) {
-        if (length < NOTE_MAX) {
-            note[length++] = '\n';
-            note[length] = '\0';
-            unsaved = true;
-            gui_announce("New line.");
-            request_redraw();
-        }
+        insert('\n');
+        gui_announce("New line.");
+        request_redraw();
         return true;
     }
+    if (move_cursor(e->key)) { request_redraw(); return true; }
     char c = e->character;
-    if (c >= 32 && c <= 126) {
-        if (length < NOTE_MAX) {
-            note[length++] = c;
-            note[length] = '\0';
-            unsaved = true;
-            gui_echo_char(c);
-            clear_armed = false;
-            new_armed = false;
-            request_redraw();
-        }
+    if (c >= 32 && c <= 126 && !ctrl_held && !alt_held) {
+        insert(c);
+        gui_echo_char(c);
+        request_redraw();
         return true;
     }
-    return false;  // Tab, arrows, Escape... handled as usual
+    return false;  // Tab, Escape... handled as usual
 }
 
 static void read_all(void) {
@@ -364,7 +494,16 @@ static void read_all(void) {
 
 static void choose(int index) {
     if (index == TEXT_AREA) {
-        return;   // just focusing the text area
+        if (click_y >= AREA_Y && !naming) {   // a click: put the cursor there
+            lay_out();
+            int row = top_row + (click_y - AREA_Y - 10) / 18;
+            wanted_column = (click_x - AREA_X - 12 + 4) / 8;
+            if (wanted_column < 0) wanted_column = 0;
+            go_to_row(row, true);
+            wanted_column = -1;
+            request_redraw();
+        }
+        return;
     }
     if (naming && index != SAVE && index != SAVE_AS) naming = false;
     if (index != CLEAR) clear_armed = false;
@@ -380,7 +519,7 @@ static void choose(int index) {
             new_armed = true;
             gui_announce("This note has changes that aren't saved. Press New again to start over without saving.");
         } else {
-            length = 0; note[0] = '\0';
+            length = cursor = top_row = 0; note[0] = '\0';
             file_id = -1; unsaved = false; new_armed = false;
             windows[WIN_NOTES].focus = TEXT_AREA;
             gui_announce("New note.");
@@ -394,7 +533,7 @@ static void choose(int index) {
             clear_armed = true;
             gui_announce("Press Clear again to erase the whole note.");
         } else {
-            length = 0;
+            length = cursor = top_row = 0;
             note[0] = '\0';
             clear_armed = false;
             unsaved = true;
@@ -405,7 +544,7 @@ static void choose(int index) {
 }
 
 static void opened(void) {
-    gui_announce("Type to write. Control S saves. Tab moves to the buttons.");
+    gui_announce("Type to write. Arrow keys move through the text. Control S saves. Tab moves to the buttons.");
 }
 
 const struct window_app app_notes = {

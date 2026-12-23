@@ -1,8 +1,12 @@
-// app_files.c - the Files window: look around the in-memory file system,
-// make folders and documents, rename and delete them, and open documents in Notes.
+// app_files.c - the Files window: look around your files, make folders and
+// documents, copy, move, rename and delete them, and open them.
+//
+// What opening does depends on the kind of file: programs (.arx) run, Doom
+// games (.wad) open in Doom, and text opens in Notes.
 //
 // Keyboard: Up and Down choose, Enter opens, Backspace goes up a folder,
-// F4 renames, Delete deletes (press it twice), and typing a letter jumps to
+// F4 renames, Delete deletes (press it twice), Ctrl+C copies, Ctrl+X cuts,
+// Ctrl+V pastes, and typing a letter jumps to
 // the next name that starts with it. Tab moves to the buttons.
 
 #include "desktop.h"
@@ -14,7 +18,7 @@
 #define BTN_H 38
 #define BTN_ROW 46
 
-enum { LIST, B_UP, B_OPEN, B_NEW_FOLDER, B_NEW_DOC, B_RENAME, B_DELETE, B_OK, B_CANCEL };
+enum { LIST, B_UP, B_OPEN, B_NEW_FOLDER, B_NEW_DOC, B_RENAME, B_DELETE, B_COPY, B_CUT, B_PASTE, B_OK, B_CANCEL };
 enum { M_BROWSE, M_NEW_FOLDER, M_NEW_DOC, M_RENAME };
 
 static int cur = 0;                  // the folder being shown
@@ -27,9 +31,12 @@ static int input_length = 0;
 static bool input_fresh = false;     // the suggested name is still untouched: the first key replaces it
 static int rename_uid = 0, rename_id = -1;
 static bool delete_armed = false;
-static char list_state[200];
-static char field_name[48];
-static char path_text[200];
+static char list_state[300];
+static char field_name[160];
+static char path_text[RAMFS_PATH_MAX];
+static int held_id = -1;             // what Copy or Cut picked up
+static uint32_t held_uid = 0;
+static bool held_cut = false;
 
 int files_current_dir(void) {
     if (!ramfs_is_dir(cur)) cur = ramfs_root();
@@ -43,23 +50,83 @@ static void refresh(void) {
     if (sel < 0) sel = 0;
 }
 
-static void describe(int id, char *out, int max) {
-    text_copy(out, ramfs_name(id), max);
-    if (ramfs_is_dir(id)) {
-        int n = ramfs_size(id);
-        text_append(out, ", folder, ", max);
-        if (n == 0) text_append(out, "empty", max);
-        else { text_append_number(out, n, max); text_append(out, n == 1 ? " item" : " items", max); }
-    } else {
-        int n = ramfs_size(id);
-        text_append(out, ", document, ", max);
-        text_append_number(out, n, max);
-        text_append(out, n == 1 ? " byte" : " bytes", max);
+static bool ends_with(const char *name, const char *ending) {
+    int n = text_length(name), e = text_length(ending);
+    if (n <= e) return false;
+    for (int i = 0; i < e; i++) if (to_lower(name[n - e + i]) != ending[i]) return false;
+    return true;
+}
+
+enum file_kind { KIND_FOLDER, KIND_APP, KIND_DOOM, KIND_TEXT, KIND_OTHER };
+
+static enum file_kind kind_of(int id) {
+    static const char *const text_endings[] = {
+        ".txt", ".md", ".csv", ".ini", ".cfg", ".log", ".json", ".html", ".htm", ".css", ".js", ".c", ".h", ".py", ".xml",
+    };
+    if (ramfs_is_dir(id)) return KIND_FOLDER;
+    const char *name = ramfs_name(id);
+    if (ends_with(name, ".arx")) return KIND_APP;
+    if (ends_with(name, ".wad")) return KIND_DOOM;
+    for (unsigned i = 0; i < sizeof(text_endings) / sizeof(text_endings[0]); i++) if (ends_with(name, text_endings[i])) return KIND_TEXT;
+    return KIND_OTHER;
+}
+
+static const char *kind_words(int id) {
+    switch (kind_of(id)) {
+    case KIND_FOLDER: return "folder";
+    case KIND_APP:    return "app";
+    case KIND_DOOM:   return "Doom game";
+    case KIND_TEXT:   return "document";
+    default:          return "file";
     }
 }
 
+// "12 bytes", "3.4 KB", "28 MB"
+static void append_size(char *out, int64_t bytes, int max) {
+    if (bytes < 1000) {
+        text_append_number(out, bytes, max);
+        text_append(out, bytes == 1 ? " byte" : " bytes", max);
+        return;
+    }
+    static const char *const units[] = { " KB", " MB", " GB", " TB" };
+    int unit = 0;
+    int64_t tenths = bytes * 10 / 1024;
+    while (tenths >= 10000 && unit < 3) { tenths /= 1024; unit++; }
+    text_append_number(out, tenths / 10, max);
+    if (tenths < 1000 && tenths % 10 != 0) { text_append(out, ".", max); text_append_number(out, tenths % 10, max); }
+    text_append(out, units[unit], max);
+}
+
+static void append_date(char *out, int id, int max) {
+    static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    struct ramfs_date d = ramfs_date(id);
+    if (d.month < 1 || d.month > 12) return;
+    text_append(out, months[d.month - 1], max);
+    text_append(out, " ", max);
+    text_append_number(out, d.day, max);
+    text_append(out, ", ", max);
+    text_append_number(out, d.year, max);
+}
+
+static void describe(int id, char *out, int max) {
+    text_copy(out, ramfs_name(id), max);
+    text_append(out, ", ", max);
+    text_append(out, kind_words(id), max);
+    text_append(out, ", ", max);
+    if (ramfs_is_dir(id)) {
+        int64_t n = ramfs_size(id);
+        if (n == 0) text_append(out, "empty", max);
+        else { text_append_number(out, n, max); text_append(out, n == 1 ? " item" : " items", max); }
+    } else {
+        append_size(out, ramfs_size(id), max);
+        text_append(out, ", changed ", max);
+        append_date(out, id, max);
+    }
+    if (held_cut && id == held_id && ramfs_uid(id) == held_uid) text_append(out, ", cut", max);
+}
+
 static void say_selection(void) {
-    char text[220];
+    char text[320];
     if (count == 0) { gui_announce("This folder is empty."); return; }
     describe(ids[sel], text, sizeof(text));
     text_append(text, ". ", sizeof(text));
@@ -71,7 +138,7 @@ static void say_selection(void) {
 }
 
 static void say_folder(void) {
-    char text[220];
+    char text[320];
     text_copy(text, cur == ramfs_root() ? "Files" : ramfs_name(cur), sizeof(text));
     text_append(text, ", folder. ", sizeof(text));
     if (count == 0) text_append(text, "Empty.", sizeof(text));
@@ -81,12 +148,13 @@ static void say_folder(void) {
 
 // ---- Layout ----
 
-static const int browse_widths[6] = { 90, 90, 130, 150, 110, 200 };
+#define BROWSE_BUTTONS 9
+static const int browse_widths[BROWSE_BUTTONS] = { 76, 64, 112, 132, 66, 58, 70, 80, 112 };
 static const int naming_widths[2] = { 130, 110 };
 
 static int button_rows(void) {
     const int *w = mode == M_BROWSE ? browse_widths : naming_widths;
-    int n = mode == M_BROWSE ? 6 : 2;
+    int n = mode == M_BROWSE ? BROWSE_BUTTONS : 2;
     int x = LIST_X, rows = 1;
     for (int i = 0; i < n; i++) {
         if (x + w[i] > content_w - 16 && x > LIST_X) { x = LIST_X; rows++; }
@@ -109,6 +177,9 @@ static void keep_visible(void) {
     if (sel >= scroll + rows) scroll = sel - rows + 1;
     if (scroll < 0) scroll = 0;
 }
+
+// Is there something to paste?
+static bool holding(void) { return held_id >= 0 && ramfs_valid(held_id) && ramfs_uid(held_id) == held_uid; }
 
 static int build(struct gui_item *items, int max) {
     (void)max;
@@ -140,17 +211,18 @@ static int build(struct gui_item *items, int max) {
     }
     int x = LIST_X, y = LIST_Y + list_h() + 8;
     const int *w = mode == M_BROWSE ? browse_widths : naming_widths;
-    int total = mode == M_BROWSE ? 6 : 2;
+    int total = mode == M_BROWSE ? BROWSE_BUTTONS : 2;
     for (int i = 0; i < total; i++) {
         if (x + w[i] > content_w - 16 && x > LIST_X) { x = LIST_X; y += BTN_ROW; }
         struct gui_item it = { .role = GUI_ROLE_BUTTON, .x = x, .y = y, .w = w[i], .h = BTN_H };
         if (mode == M_BROWSE) {
-            static const char *const names[6] = { "Go up", "Open", "New folder", "New document", "Rename", "Delete" };
-            static const int acts[6] = { B_UP, B_OPEN, B_NEW_FOLDER, B_NEW_DOC, B_RENAME, B_DELETE };
+            static const char *const names[BROWSE_BUTTONS] = { "Go up", "Open", "New folder", "New document", "Copy", "Cut", "Paste", "Rename", "Delete" };
+            static const int acts[BROWSE_BUTTONS] = { B_UP, B_OPEN, B_NEW_FOLDER, B_NEW_DOC, B_COPY, B_CUT, B_PASTE, B_RENAME, B_DELETE };
             it.name = names[i]; it.action = ACTION(A_CONTENT, acts[i]);
             if (i == 0 && cur == ramfs_root()) it.disabled = true;
-            if ((i == 1 || i == 4 || i == 5) && count == 0) it.disabled = true;
-            if (i == 5 && delete_armed) it.name = "Delete (press again)";
+            if ((i == 1 || i == 4 || i == 5 || i >= 7) && count == 0) it.disabled = true;
+            if (i == 6 && !holding()) it.disabled = true;
+            if (i == 8 && delete_armed) it.name = "Delete now?";
         } else {
             it.name = i == 0 ? (mode == M_RENAME ? "Rename" : "Create") : "Cancel";
             it.action = ACTION(A_CONTENT, i == 0 ? B_OK : B_CANCEL);
@@ -175,6 +247,22 @@ static void draw_doc_icon(struct gui_canvas *c, int x, int y) {
     gui_fill(c, x + 6, y + 13, 5, 1, 0x888888);
 }
 
+static void draw_app_icon(struct gui_canvas *c, int x, int y) {
+    gui_rounded(c, x + 1, y, 18, 18, 5, theme->accent);
+    gui_fill(c, x + 6, y + 5, 8, 8, theme->background);
+}
+
+// Free space, asked for at most once every couple of seconds.
+static int64_t free_space(void) {
+    static uint64_t asked_at = 0;
+    static struct areos_disk_info disk;
+    if (asked_at == 0 || now_ms - asked_at > 2000) {
+        areos_disk_info(&disk);
+        asked_at = now_ms;
+    }
+    return (int64_t)disk.free;
+}
+
 static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus) {
     int list_w = content_w - 32;
     int lh = list_h();
@@ -183,6 +271,14 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         text_copy(head, "Location: ", sizeof(head));
         text_append(head, path_text, sizeof(head));
         gui_text_bold(c, LIST_X, 14, head, theme->text, 1);
+        // On the right: how much room is left.
+        char room[60];
+        if (ramfs_on_disk()) {
+            room[0] = '\0';
+            append_size(room, free_space(), sizeof(room));
+            text_append(room, " free", sizeof(room));
+        } else text_copy(room, "No disk: kept in memory", sizeof(room));
+        gui_text(c, LIST_X + list_w - gui_text_width(room, 1), 14, room, theme->text_dim, 1);
     } else {
         gui_rounded(c, LIST_X, 6, list_w, 32, 8, theme->background);
         gui_frame(c, LIST_X, 6, list_w, 32, 2, theme->accent);
@@ -203,17 +299,27 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int n, int focus)
         int id = ids[idx];
         int y = LIST_Y + 4 + r * ROW_H;
         if (idx == sel) gui_rounded(c, LIST_X + 4, y, list_w - 8, ROW_H - 2, 6, theme->selected);
-        if (ramfs_is_dir(id)) draw_folder_icon(c, LIST_X + 12, y + 3); else draw_doc_icon(c, LIST_X + 12, y + 3);
-        gui_text(c, LIST_X + 42, y + 5, ramfs_name(id), theme->text, 1);
+        if (ramfs_is_dir(id)) draw_folder_icon(c, LIST_X + 12, y + 3); else if (kind_of(id) == KIND_APP || kind_of(id) == KIND_DOOM) draw_app_icon(c, LIST_X + 12, y + 3);
+        else draw_doc_icon(c, LIST_X + 12, y + 3);
+        bool cut = held_cut && holding() && id == held_id;
+        // Leave room for the date and size columns; long names end in "...".
+        char shown[RAMFS_NAME_MAX];
+        text_copy(shown, ramfs_name(id), sizeof(shown));
+        int fits = (list_w - 42 - 260) / 8;
+        if (fits < 8) fits = 8;
+        if (text_length(shown) > fits && fits < (int)sizeof(shown)) { shown[fits - 3] = shown[fits - 2] = shown[fits - 1] = '.'; shown[fits] = '\0'; }
+        gui_text(c, LIST_X + 42, y + 5, shown, cut ? theme->text_dim : theme->text, 1);
         char detail[40];
         detail[0] = '\0';
+        append_date(detail, id, sizeof(detail));
+        gui_text(c, LIST_X + list_w - 250, y + 5, detail, theme->text_dim, 1);
+        detail[0] = '\0';
         if (ramfs_is_dir(id)) {
-            int k = ramfs_size(id);
+            int64_t k = ramfs_size(id);
             if (k == 0) text_copy(detail, "empty", sizeof(detail));
             else { text_append_number(detail, k, sizeof(detail)); text_append(detail, k == 1 ? " item" : " items", sizeof(detail)); }
         } else {
-            text_append_number(detail, ramfs_size(id), sizeof(detail));
-            text_append(detail, " bytes", sizeof(detail));
+            append_size(detail, ramfs_size(id), sizeof(detail));
         }
         gui_text(c, LIST_X + list_w - 16 - gui_text_width(detail, 1), y + 5, detail, theme->text_dim, 1);
     }
@@ -250,11 +356,88 @@ static void go_up(void) {
     say_folder();
 }
 
+// Does this look like text, whatever it's called?
+static bool looks_like_text(int id) {
+    if (ramfs_size(id) > RAMFS_MAX_FILE) return false;
+    const char *data = ramfs_data(id);
+    int64_t n = ramfs_size(id);
+    for (int64_t i = 0; i < n && i < 1000; i++) {
+        unsigned char ch = (unsigned char)data[i];
+        if (ch < 32 && ch != '\n' && ch != '\r' && ch != '\t') return false;
+    }
+    return true;
+}
+
 static void open_selected(void) {
     if (count == 0) { gui_announce("This folder is empty."); return; }
     int id = ids[sel];
-    if (ramfs_is_dir(id)) go_to(id);
-    else notes_open_file(id);
+    char path[RAMFS_PATH_MAX];
+    switch (kind_of(id)) {
+    case KIND_FOLDER:
+        go_to(id);
+        break;
+    case KIND_APP:
+        ramfs_path(id, path, sizeof(path));
+        if (!ramfs_on_disk() || !launch_file(path, "")) gui_announce("That app couldn't be opened.");
+        break;
+    case KIND_DOOM:
+        ramfs_path(id, path, sizeof(path));
+        if (!ramfs_on_disk() || !launch_file("doom.arx", path)) gui_announce("Doom couldn't be opened.");
+        break;
+    default:
+        if (looks_like_text(id)) notes_open_file(id);
+        else gui_announce("AREOS doesn't know how to open this kind of file yet.");
+        break;
+    }
+}
+
+// ---- Copy, cut and paste ----
+
+static void pick_up(bool cut) {
+    if (count == 0) { gui_announce("There is nothing here to pick up."); return; }
+    held_id = ids[sel];
+    held_uid = ramfs_uid(held_id);
+    held_cut = cut;
+    gui_line_start();
+    gui_line_add(cut ? "Cut " : "Copied ");
+    gui_line_add(ramfs_name(held_id));
+    gui_line_add(". Go to a folder and press Control V to paste it.");
+    gui_line_say();
+}
+
+// A name for the copy that isn't taken: "Song.txt", "Song copy.txt", "Song copy 2.txt"...
+static void copy_name(int id, int dir, char *out, int max) {
+    if (ramfs_find(dir, ramfs_name(id)) < 0) { text_copy(out, ramfs_name(id), max); return; }
+    char base[RAMFS_NAME_MAX], ending[RAMFS_NAME_MAX] = "";
+    text_copy(base, ramfs_name(id), sizeof(base));
+    if (!ramfs_is_dir(id)) {
+        for (int i = text_length(base) - 1; i > 0; i--) {
+            if (base[i] == '.') { text_copy(ending, base + i, sizeof(ending)); base[i] = '\0'; break; }
+        }
+    }
+    text_append(base, " copy", sizeof(base));
+    ramfs_unique_name(dir, base, ending, out, max);
+}
+
+static void paste(void) {
+    if (!holding()) { gui_announce("There is nothing to paste. Choose something and press Control C or Control X first."); return; }
+    int result;
+    char name[RAMFS_NAME_MAX];
+    if (held_cut) {
+        text_copy(name, ramfs_name(held_id), sizeof(name));
+        result = ramfs_move(held_id, cur);
+        if (result == RAMFS_OK) held_cut = false;
+    } else {
+        copy_name(held_id, cur, name, sizeof(name));
+        result = ramfs_copy(held_id, cur, name);
+        if (result > 0) result = RAMFS_OK;
+    }
+    refresh();
+    if (result != RAMFS_OK) { gui_announce(ramfs_error_words(result)); return; }
+    int made = ramfs_find(cur, name);
+    for (int i = 0; i < count; i++) if (ids[i] == made) sel = i;
+    keep_visible();
+    gui_line_start(); gui_line_add("Pasted "); gui_line_add(name); gui_line_add("."); gui_line_say();
 }
 
 static void start_naming(int new_mode) {
@@ -364,12 +547,19 @@ static bool key(struct areos_key_event *e, struct gui_item *items, int n, int *f
             return true;
         }
         char ch = e->character;
-        if (ch >= 32 && ch <= 126 && ch != '/' && ch != '\\') {
+        if (ch >= 32 && ch <= 126 && ch != '/' && ch != '\\' && !ctrl_held) {
             if (input_fresh) { input[0] = '\0'; input_length = 0; input_fresh = false; }
             if (input_length < RAMFS_NAME_MAX - 1) { input[input_length++] = ch; input[input_length] = '\0'; gui_echo_char(ch); }
             return true;
         }
         return false;
+    }
+    if (ctrl_held) {
+        switch (e->key) {
+        case 'c': pick_up(false); return true;
+        case 'x': pick_up(true); return true;
+        case 'v': paste(); return true;
+        }
     }
     if (*focus != LIST) return false;
     switch (e->key) {
@@ -386,7 +576,7 @@ static bool key(struct areos_key_event *e, struct gui_item *items, int n, int *f
     default: break;
     }
     char ch = e->character;
-    if (ch > 32 && ch <= 126 && count > 0 && !alt_held) {
+    if (ch > 32 && ch <= 126 && count > 0 && !alt_held && !ctrl_held) {
         // type-ahead: the next name (after this one) that starts with this letter
         for (int k = 1; k <= count; k++) {
             int i = (sel + k) % count;
@@ -418,6 +608,9 @@ static void choose(int index) {
     case B_OPEN: open_selected(); break;
     case B_NEW_FOLDER: start_naming(M_NEW_FOLDER); break;
     case B_NEW_DOC: start_naming(M_NEW_DOC); break;
+    case B_COPY: pick_up(false); break;
+    case B_CUT: pick_up(true); break;
+    case B_PASTE: paste(); break;
     case B_RENAME: start_naming(M_RENAME); break;
     case B_DELETE: delete_selected(); break;
     }
@@ -426,11 +619,11 @@ static void choose(int index) {
 
 static void opened(void) {
     refresh();
-    gui_announce("Files. Up and Down choose, Enter opens, Backspace goes up a folder. F4 renames, Delete deletes. Tab moves to the buttons.");
+    gui_announce("Files. Up and Down choose, Enter opens, Backspace goes up a folder. F4 renames, Delete deletes, Control C copies, Control X cuts, Control V pastes. Tab moves to the buttons.");
     say_folder();
 }
 
 const struct window_app app_files = {
-    .title = "Files", .icon = ICON_FILES, .width = 860, .height = 470, .resizable = true,
+    .title = "Files", .icon = ICON_FILES, .width = 920, .height = 520, .resizable = true,
     .build = build, .draw = draw, .key = key, .choose = choose, .opened = opened,
 };

@@ -243,7 +243,9 @@ static void load_launchables(void) {
         int length = text_length(label);
         if (length > 4 && text_equal(label + length - 4, ".arx")) label[length - 4] = '\0';
         if (label[0] >= 'a' && label[0] <= 'z') label[0] = (char)(label[0] - 'a' + 'A');
-        add_launchable(label, icon_for_app(label), LAUNCH_APP, i, file, true);
+        // The test programs stay in the launcher, off the desktop.
+        bool test = text_equal(file, "jstest.arx") || text_equal(file, "oops.arx");
+        add_launchable(label, icon_for_app(label), LAUNCH_APP, i, file, !test);
     }
     add_launchable("Settings", ICON_SETTINGS, LAUNCH_WINDOW, WIN_SETTINGS, "", true);
     add_launchable("About AREOS", ICON_ABOUT, LAUNCH_WINDOW, WIN_ABOUT, "", false);
@@ -413,6 +415,19 @@ void launch(int index) {
         running = false;
         break;
     }
+}
+
+// Run a program by name or path, giving it something to open ("" for nothing).
+bool launch_file(const char *program, const char *argument) {
+    areos_set_argument(argument);
+    if (!areos_launch(program, true)) {
+        areos_set_argument("");
+        return false;
+    }
+    areos_setting_set(AREOS_SETTING_RETURN_TO, 0);
+    gui_announce("Opening. The desktop comes back when it finishes.");
+    running = false;
+    return true;
 }
 
 // After a window closes or minimizes, put focus somewhere sensible.

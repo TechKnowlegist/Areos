@@ -20,6 +20,7 @@
 #include "files.h"
 #include "power.h"
 #include "settings.h"
+#include "storage.h"
 #include "process.h"
 #include "pmm.h"
 #include "panic.h"
@@ -68,10 +69,6 @@ static void command_off(const char *args) {
     power_off();
 }
 
-static void command_doom(const char *args) {
-    (void)args;
-    console_print(STR_DOOM_NOT_YET "\n");
-}
 
 // Print a byte count in a friendly unit (KB or MB).
 static void print_size(uint64_t bytes) {
@@ -347,6 +344,158 @@ static void command_run(const char *args) {
     run_file(f);
 }
 
+static void command_doom(const char *args) {
+    (void)args;
+    command_run("doom");
+}
+
+// ---- Files ----
+
+// Say what went wrong with a file, in words.
+static void print_file_error(int64_t error) {
+    console_set_color(COLOR_WARNING);
+    switch (error) {
+    case FILE_ERROR_NOT_FOUND: console_print(STR_FILE_NOT_FOUND "\n"); break;
+    case FILE_ERROR_EXISTS:    console_print(STR_FILE_EXISTS "\n"); break;
+    case FILE_ERROR_FULL:      console_print(STR_FILE_FULL "\n"); break;
+    case FILE_ERROR_NO_DISK:   console_print(STR_FILE_NO_DISK "\n"); break;
+    case FILE_ERROR_NOT_EMPTY: console_print(STR_FILE_NOT_EMPTY "\n"); break;
+    case FILE_ERROR_BAD_NAME:  console_print(STR_FILE_BAD_NAME "\n"); break;
+    default:                   console_print(STR_FILE_FAILED "\n"); break;
+    }
+}
+
+// The folder you're in: "" is the top, then "/Documents" and so on.
+static char current_folder[PATH_MAX_LENGTH] = "";
+
+// Turn what was typed into a full path. Understands "..", "." and starting
+// from the top with "/". (People from Windows may type "\\"; that's fine too.)
+static const char *full_path(const char *typed) {
+    static char path[PATH_MAX_LENGTH];
+    size_t n = 0;
+    if (typed[0] != '/' && typed[0] != '\\') {
+        for (; current_folder[n] != '\0'; n++) path[n] = current_folder[n];
+    }
+    const char *c = typed;
+    while (*c != '\0') {
+        while (*c == '/' || *c == '\\') c++;
+        size_t length = 0;
+        while (c[length] != '\0' && c[length] != '/' && c[length] != '\\') length++;
+        if (length == 0) break;
+        if (length == 2 && c[0] == '.' && c[1] == '.') {
+            while (n > 0 && path[--n] != '/') { }
+        } else if (!(length == 1 && c[0] == '.')) {
+            if (n + length + 2 > PATH_MAX_LENGTH) break;
+            path[n++] = '/';
+            for (size_t i = 0; i < length; i++) path[n++] = c[i];
+        }
+        c += length;
+    }
+    if (n == 0) path[n++] = '/';
+    path[n] = '\0';
+    return path;
+}
+
+static void command_files(const char *args) {
+    int64_t folder = storage_folder_open(full_path(args));
+    if (folder < 0) {
+        print_file_error(folder);
+        return;
+    }
+    static struct file_info info;
+    uint64_t count = 0;
+    while (storage_folder_next((int)folder, &info) == 1) {
+        console_set_color(info.is_folder ? COLOR_BLUE : COLOR_GREEN);
+        console_print("  ");
+        console_print(info.name);
+        console_set_color(COLOR_DIM);
+        console_print("  ");
+        if (info.is_folder) {
+            console_print(STR_FILES_FOLDER);
+        } else if (info.size < 1024) {
+            console_print_number(info.size);
+            console_print(STR_APPS_BYTES);
+        } else {
+            print_size(info.size);
+        }
+        console_print("\n");
+        count++;
+    }
+    storage_close((int)folder);
+    if (count == 0) {
+        console_print(STR_FILES_EMPTY "\n");
+    }
+}
+
+static void command_go(const char *args) {
+    if (args[0] == '\0') {
+        console_print(current_folder[0] == '\0' ? "/" : current_folder);
+        console_print("\n");
+        return;
+    }
+    const char *path = full_path(args);
+    int64_t folder = storage_folder_open(path);
+    if (folder < 0) {
+        print_file_error(folder);
+        return;
+    }
+    storage_close((int)folder);
+    size_t i = 0;
+    for (; path[i] != '\0'; i++) current_folder[i] = path[i];
+    current_folder[i] = '\0';
+    if (i == 1) current_folder[0] = '\0';   // the top
+    console_print(path);
+    console_print("\n");
+}
+
+static void command_show(const char *args) {
+    int64_t file = storage_open(full_path(args), FILE_READ);
+    if (file < 0) {
+        print_file_error(file);
+        return;
+    }
+    static char piece[512];
+    int64_t got;
+    while ((got = storage_read((int)file, piece, sizeof(piece))) > 0) {
+        for (int64_t i = 0; i < got; i++) {
+            char c = piece[i];
+            if (c == '\n' || c == '\t' || (c >= 32 && c < 127)) console_putc(c);
+        }
+    }
+    storage_close((int)file);
+    console_print("\n");
+}
+
+static void finish_file_command(int64_t result) {
+    if (result < 0) print_file_error(result);
+    else console_print(STR_FILE_DONE "\n");
+}
+
+static void command_delete(const char *args) {
+    if (args[0] == '\0') { print_file_error(FILE_ERROR_NOT_FOUND); return; }
+    finish_file_command(storage_remove(full_path(args)));
+}
+
+static void command_folder(const char *args) {
+    if (args[0] == '\0') { print_file_error(FILE_ERROR_BAD_NAME); return; }
+    finish_file_command(storage_make_folder(full_path(args)));
+}
+
+static void command_disk(const char *args) {
+    (void)args;
+    struct disk_info disk;
+    storage_disk_info(&disk);
+    if (disk.state != STORAGE_READY && disk.state != STORAGE_NEW) {
+        print_file_error(FILE_ERROR_NO_DISK);
+        return;
+    }
+    console_print(STR_DISK_1);
+    print_size(disk.free);
+    console_print(STR_DISK_2);
+    print_size(disk.total);
+    console_print("\n");
+}
+
 // ---- The command list ----
 // Add new commands here. The help list is built from this automatically.
 
@@ -360,7 +509,13 @@ static const struct command commands[] = {
     { "memory",  { "mem", "free" },                 STR_CMD_MEMORY_SHORT,  STR_CMD_MEMORY_LONG,  command_memory },
     { "memtest", { 0 },                             STR_CMD_MEMTEST_SHORT, STR_CMD_MEMTEST_LONG, command_memtest },
     { "crashtest", { 0 },                           STR_CMD_CRASH_SHORT,   STR_CMD_CRASH_LONG,   command_crashtest },
-    { "apps",    { "dir", "ls" },                   STR_CMD_APPS_SHORT,    STR_CMD_APPS_LONG,    command_apps },
+    { "apps",    { "programs" },                    STR_CMD_APPS_SHORT,    STR_CMD_APPS_LONG,    command_apps },
+    { "files",   { "dir", "ls" },                   STR_CMD_FILES_SHORT,   STR_CMD_FILES_LONG,   command_files },
+    { "go",      { "cd", "chdir", "pwd" },          STR_CMD_GO_SHORT,      STR_CMD_GO_LONG,      command_go },
+    { "show",    { "cat", "type" },                 STR_CMD_SHOW_SHORT,    STR_CMD_SHOW_LONG,    command_show },
+    { "folder",  { "mkdir", "md" },                 STR_CMD_FOLDER_SHORT,  STR_CMD_FOLDER_LONG,  command_folder },
+    { "delete",  { "del", "rm", "rmdir" },          STR_CMD_DELETE_SHORT,  STR_CMD_DELETE_LONG,  command_delete },
+    { "disk",    { "df", "drv" },                   STR_CMD_DISK_SHORT,    STR_CMD_DISK_LONG,    command_disk },
     { "run",     { "start", "open" },               STR_CMD_RUN_SHORT,     STR_CMD_RUN_LONG,     command_run },
     { "desktop", { "gui", "startx", "explorer" },   STR_CMD_DESKTOP_SHORT, STR_CMD_DESKTOP_LONG, command_desktop },
     { "setup",   { "oobe" },                        STR_CMD_SETUP_SHORT,   STR_CMD_SETUP_LONG,   command_setup },

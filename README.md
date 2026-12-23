@@ -32,18 +32,29 @@ The goals:
 - [x] Timer + interrupts
 - [x] Program loader (`.arx` apps, in ELF or native AREOS format)
 - [x] Graphics mode (apps draw pictures and read raw key presses)
-- [ ] Doom
+- [x] **Doom** (with sound, music, saved games, and menus read out loud)
 
 Later:
 - [x] Setup screens (welcome, name, language, dark/light, accessibility)
 - [x] Desktop and GUI, first version (app tiles, windows, mouse, clock)
 - [x] Real desktop: space wallpapers, taskbar, Start menu, movable windows, animations, Calculator and Notes
-- [ ] Saving settings to a disk (right now they last until AREOS turns off)
+- [x] A disk: files, settings and saved games are kept
+- [x] Runs on ARM (like Snapdragon laptops) as well as PCs
 - [x] Built-in screen reader: AREOS reads everything out loud (sound card driver + the Flite voice)
+
+## PCs and ARM
+
+One AREOS, two kinds of processor. `make` builds the PC (x86-64) version and `make ARCH=aarch64` the ARM64 one. Almost all the code is shared; what differs is in `kernel/src/arch/x86_64` and `kernel/src/arch/aarch64`.
+
+On an ARM laptop, use the ARM version: QEMU can run it directly on your processor, where the PC version has to be translated instruction by instruction. The ARM version runs on QEMU's "virt" machine, not on real ARM hardware yet.
+
+## Doom
+
+Open **Doom** from the desktop or type `doom`. It comes with [Freedoom](https://freedoom.github.io/), a free game for Doom's engine. If you have the real one, put `doom1.wad`, `doom.wad` or `doom2.wad` in `/Games/Doom`. Arrow keys or W A S D move, Ctrl or the left mouse button shoots, Space or E opens doors, Shift runs, 1 to 7 pick a weapon, Escape is the menu. See [apps/doom](apps/doom/README.md).
 
 ## Apps
 
-AREOS runs `.arx` programs, each walled off in its own memory so a crashing app can't take AREOS down. Type `apps` to list them and type an app's name to run it. Try `hello`, `countdown`, `starfield` (fly through space, arrow keys change speed), and `oops` (which crashes on purpose).
+AREOS runs `.arx` programs, each walled off in its own memory so a crashing app can't take AREOS down. Type `apps` to list them and type an app's name to run it. Try `doom`, `hello`, `countdown`, `starfield` (fly through space, arrow keys change speed), and `oops` (which crashes on purpose). Apps you put on the disk (in `/Apps`, say) open from Files.
 
 - [Writing an AREOS app](docs/writing-apps.md)
 - [The .arx format](docs/arx-format.md)
@@ -92,11 +103,15 @@ Everything AREOS shows is also sent as plain text to the terminal you ran `make 
 
 ## Building
 
-You need a Linux environment (WSL works) with: `build-essential nasm xorriso curl git make qemu-system-x86 qemu-system-gui`
+You need a Linux environment (WSL works) with: `build-essential nasm xorriso curl unzip git make qemu-system-x86 qemu-system-gui` (and for the ARM version `gcc-aarch64-linux-gnu qemu-system-arm`)
 
 Then run:
 
     make run-bios
+
+or, for the ARM version:
+
+    make ARCH=aarch64 run
 
 AREOS opens in a QEMU window and also talks through the terminal. To quit, type `off` (or press Ctrl+C in the terminal).
 
@@ -113,11 +128,14 @@ The built-in console font is a bitmap rendering of [DejaVu Sans Mono](https://de
 - The start menu is the **AREOS launcher** (F3, Alt+Space or the Windows key).
 - **Alt+Q** opens quick settings: volume, speech speed, mouse size, theme, accent colour and more.
 - The Settings app has categories. Accessibility has the screen reader switch, a voice slider with ten voices (Sally, Rob, Alan and Kal, plus higher and deeper versions of each), a speech speed slider and mouse pointer size.
-- Settings live in memory for now; saving to disk comes later.
+- Settings are saved to the disk, so AREOS remembers them.
 
 ## Third-party code
 
 - Flite (speech): see `speech/flite/README.md`.
+- Doom engine, Chocolate Doom music player: GNU GPL 2, `apps/doom/LICENSE`. Freedoom game data: BSD licence.
+- FatFs (the disk): BSD-style licence, `kernel/src/fatfs/LICENSE.txt`.
+- musl (ARM maths functions): MIT licence, `apps/js/libc/aarch64/musl/COPYRIGHT`.
 - BearSSL (https): MIT licence, `apps/bearssl/LICENSE.txt`.
 - stb_truetype (page fonts): public domain, `apps/desktop/stb_truetype.h`.
 - Liberation fonts (page text): SIL Open Font License 1.1. DejaVu Sans (symbols): Bitstream Vera / DejaVu licence. Both in `apps/desktop/fonts/`.
@@ -135,20 +153,37 @@ One-time setup (PowerShell; the winget lines may ask for admin approval):
 Every time after that:
 
 - `.\tools\windows\push.ps1` unpacks a new `areos-*.tar.gz` from Downloads (if there is one), commits with the message "Made changes" (or your own: `push.ps1 "message"`) and pushes. GitHub then builds the ISO, which takes about two minutes.
-- `.\tools\windows\update-areos.ps1` downloads the newest build and starts it in QEMU. It skips the download if you already have that build.
+- `.\tools\windows\update-areos.ps1` downloads the newest build and starts it in QEMU. It skips the download if you already have that build. Your AREOS disk is one file, `areos-disk.img`, in `%LOCALAPPDATA%\AREOS`; updating never touches it.
+- `.\tools\windows\update-areos.ps1 -Preview` tries the newest test build (from any branch other than the main one).
+
+### On an ARM laptop (Snapdragon)
+
+The script notices and uses the ARM version. For full speed it needs two things, once:
+
+1. The ARM build of QEMU: the newest `qemu-arm-setup` file from <https://qemu.weilnetz.de/aarch64/>.
+2. Windows' Hypervisor Platform, from an **administrator** PowerShell, then restart:
+
+        dism /online /enable-feature /featurename:HypervisorPlatform /all
+
+You also need Windows 11 24H2 or newer with updates installed. Without all that, AREOS still runs, only slower.
 
 The build recipe is `.github/workflows/build.yml`. It publishes every build as the release called "latest".
 
-## Files and Notes (in-memory file system)
+## Files and Notes
 
-**Files** (launcher or desktop icon) is a file manager. You can make folders and documents, rename and delete them, and open documents in Notes. Everything lives in memory for now: it stays while AREOS is on and is gone after a restart (saving to disk comes later).
+**Files** is a file manager for the AREOS disk. Everything is kept after a restart. (With no disk, files stay in memory until you open another app.)
 
 - Up / Down choose, Home / End jump, **Enter** opens, **Backspace** or Left goes up a folder, Right opens a folder.
-- Type a letter to jump to the next name that starts with it.
-- **F4** renames (F2 is "where am I" everywhere), **Delete** deletes (press it twice; a folder goes with everything in it). Tab reaches the buttons: Go up, Open, New folder, New document, Rename, Delete.
-- When you make or rename something, a name box appears with a suggested name. The first key you type replaces it. Enter confirms, Escape cancels.
+- **Ctrl+C** copies, **Ctrl+X** cuts, **Ctrl+V** pastes, for files and whole folders.
+- **F4** renames (F2 is "where am I" everywhere), **Delete** deletes (press it twice; a folder goes with everything in it).
+- Type a letter to jump to the next name that starts with it. Tab reaches the buttons.
+- Opening depends on the file: `.arx` programs run, `.wad` files open in Doom, text opens in Notes.
 
-**Notes** can now save. **Ctrl+S** (or the Save button) saves the note; the first time it asks for a file name (".txt" is added if you leave it off) and puts it in Documents, or the folder Files is showing. **Save as** makes a copy under a new name, **New** starts a fresh note (press twice if you have unsaved changes). Open a document from Files and it loads into Notes.
+**Notes** is a text editor. Arrow keys move through the text and read it out, Ctrl+Left / Right move by word, Home / End go to the ends of a line, Ctrl+Home / End to the ends of the note, and clicking puts the cursor there. **Ctrl+S** saves (into Documents, unless Files is showing another folder).
+
+At the command line: `files` (or `dir`, `ls`), `go` (`cd`), `show` (`cat`, `type`), `folder` (`mkdir`), `delete` (`del`, `rm`) and `disk` (`df`).
+
+The disk is an ordinary FAT disk image, so other systems can open it too. AREOS only ever sets up a disk that is completely blank; if there's anything on it that it can't read, it leaves it alone.
 
 ## Window management
 

@@ -71,6 +71,17 @@ if (-not $Iso) {
 
 if ($NoRun) { Write-Host "Done."; exit 0 }
 
+# AREOS's own disk: one file on this computer, where your AREOS documents,
+# settings and saved games live. Downloading a new AREOS never touches it.
+$disk = Join-Path $folder "areos-disk.img"
+if (-not (Test-Path $disk)) {
+    Write-Host "Making a 512 MB disk for AREOS: $disk"
+    $blank = [System.IO.File]::Create($disk)
+    $blank.SetLength(512MB)
+    $blank.Close()
+}
+$diskArgs = @("-drive", "if=none,id=disk,format=raw,file=$disk", "-device", "virtio-blk-pci,drive=disk")
+
 # ---- ARM laptops: AREOS for ARM, running on the real processor ----
 if ($arm) {
     $qemu = $null
@@ -104,7 +115,7 @@ if ($arm) {
                 "-device", "ramfb",
                 "-device", "qemu-xhci", "-device", "usb-kbd",
                 "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci",
-                "-rtc", "base=localtime", "-nic", "user,model=e1000", "-name", "AREOS")
+                "-rtc", "base=localtime", "-nic", "user,model=e1000", "-name", "AREOS") + $diskArgs
     # AREOS draws its own mouse pointer, so hide the Windows one over it.
     $screens = (& $qemu -display help 2>&1 | Out-String)
     if ($screens -match "(?m)^\s*gtk\s*$") { $common += @("-display", "gtk,show-cursor=off") }
@@ -146,9 +157,11 @@ if (-not $WindowsQemu -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) 
         # C:\Users\me\file.iso  ->  /mnt/c/Users/me/file.iso
         $full = (Resolve-Path $Iso).Path
         $linuxIso = "/mnt/" + $full.Substring(0, 1).ToLower() + $full.Substring(2).Replace("\", "/")
+        $linuxDisk = "/mnt/" + $disk.Substring(0, 1).ToLower() + $disk.Substring(2).Replace("\", "/")
         $helpText = (wsl.exe -e qemu-system-x86_64 -audiodev help 2>&1 | Out-String)
         $wslArgs = @("-M", "q35", "-m", "2G", "-cdrom", $linuxIso, "-boot", "d",
-                     "-rtc", "base=localtime", "-nic", "user,model=e1000", "-accel", "tcg")
+                     "-rtc", "base=localtime", "-nic", "user,model=e1000", "-accel", "tcg",
+                     "-drive", "if=none,id=disk,format=raw,file=$linuxDisk", "-device", "virtio-blk-pci,drive=disk")
         if ($helpText -match "(?m)^\s*pa\s*$") {
             $wslArgs += @("-audiodev", "pa,id=sound", "-device", "AC97,audiodev=sound")
         } else {
@@ -194,7 +207,7 @@ $arguments = @(
     "-rtc", "base=localtime",
     "-nic", "user,model=e1000",
     "-accel", "tcg"
-)
+) + $diskArgs
 if ($audio) {
     $arguments += @("-audiodev", "$audio,id=sound", "-device", "AC97,audiodev=sound")
 } else {

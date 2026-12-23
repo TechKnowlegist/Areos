@@ -1,9 +1,9 @@
-// ramfs.h - a small file system that lives in memory.
+// ramfs.h - files and folders, for Files and Notes.
 //
-// Folders and files are kept while AREOS is on and are gone after a restart.
-// The File Manager and Notes both use it. Every file or folder has a number
-// (its id); numbers get reused after something is deleted, so anything that
-// remembers one should also remember its uid (ramfs_uid), which never repeats.
+// Kept on the disk if there is one, and in memory if not. Every file or folder
+// has a number (its id); numbers get reused after something is deleted, so
+// anything that remembers one should also remember its uid (ramfs_uid), which
+// never repeats.
 
 #ifndef RAMFS_H
 #define RAMFS_H
@@ -11,10 +11,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define RAMFS_NAME_MAX 40          // longest name, with room for the end
-#define RAMFS_MAX_NODES 512
-#define RAMFS_MAX_FILE 65536       // biggest file, in bytes
-#define RAMFS_MAX_TOTAL (4 * 1024 * 1024)
+#define RAMFS_NAME_MAX 128         // longest name, with room for the end
+#define RAMFS_MAX_NODES 4096
+#define RAMFS_PATH_MAX 512
+#define RAMFS_MAX_FILE 1048576     // biggest file ramfs_data and ramfs_write handle, in bytes
+#define RAMFS_MAX_TOTAL (4 * 1024 * 1024)   // when kept in memory
 
 enum {
     RAMFS_OK = 0,
@@ -26,9 +27,12 @@ enum {
     RAMFS_TOO_BIG = -6,
     RAMFS_PROTECTED = -7,          // the top folder can't be removed or renamed
     RAMFS_INSIDE = -8,
+    RAMFS_DISK_TROUBLE = -9,
 };
 
-void ramfs_init(void);             // empty, then a Documents folder and a Welcome note
+struct ramfs_date { uint16_t year; uint8_t month, day, hour, minute; };
+
+void ramfs_init(void);             // the first time, makes a few folders and a Welcome note
 int ramfs_root(void);
 bool ramfs_valid(int id);
 bool ramfs_is_dir(int id);
@@ -42,10 +46,14 @@ int ramfs_list(int dir, int *ids, int max);          // folders first, then by n
 int ramfs_child_count(int dir);
 int ramfs_remove(int id);          // a folder goes with everything inside it
 int ramfs_rename(int id, const char *name);
-int ramfs_size(int id);            // bytes (files); items inside (folders)
+int64_t ramfs_size(int id);          // bytes (files); items inside (folders)
 const char *ramfs_data(int id);    // the bytes (not ended with a zero); valid until the next write
 int ramfs_write(int id, const char *data, int length);
 void ramfs_path(int id, char *out, int max);        // "/Documents/Notes.txt"
+int ramfs_move(int id, int dir);                    // into another folder
+int ramfs_copy(int id, int dir, const char *name);  // folders too; the new id, or an error
+struct ramfs_date ramfs_date(int id);               // when it last changed
+bool ramfs_on_disk(void);                           // are files kept after a restart?
 bool ramfs_is_inside(int id, int ancestor);         // id is ancestor, or below it
 const char *ramfs_error_words(int error);           // for saying out loud
 // A name that isn't used yet: "Untitled folder", "Untitled folder 2"... `ext` is "" or ".txt".

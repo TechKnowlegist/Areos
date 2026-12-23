@@ -140,6 +140,17 @@ void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int s) {
         gui_line(c, cx, cy, x + s * 85 / 100, y + s * 85 / 100, line, 0x4FC3F7);
         break;
 
+    case ICON_DOOM:
+        // A crosshair on a fiery background.
+        tile(c, x, y, s, 0x5A1212);
+        gui_ring(c, cx, cy, s * 28 / 100, line + 1, 0xFFB347);
+        gui_fill(c, cx - line / 2, y + s / 8, line + 1, s / 4, 0xFF6B3D);
+        gui_fill(c, cx - line / 2, y + s * 5 / 8, line + 1, s / 4, 0xFF6B3D);
+        gui_fill(c, x + s / 8, cy - line / 2, s / 4, line + 1, 0xFF6B3D);
+        gui_fill(c, x + s * 5 / 8, cy - line / 2, s / 4, line + 1, 0xFF6B3D);
+        gui_circle(c, cx, cy, s / 24 + 1, WHITE);
+        break;
+
     case ICON_HELLO:
         tile(c, x, y, s, 0x2A78B0);
         gui_rounded(c, x + s / 6, y + s / 5, s * 2 / 3, s * 2 / 5, s / 8, WHITE);
@@ -209,6 +220,7 @@ void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int s) {
 // Pick an icon for an app from its name.
 enum icon_kind icon_for_app(const char *label) {
     if (text_equal(label, "Starfield")) return ICON_STARFIELD;
+    if (text_equal(label, "Doom")) return ICON_DOOM;
     if (text_equal(label, "Browser")) return ICON_BROWSER;
     if (text_equal(label, "Files")) return ICON_FILES;
     if (text_equal(label, "Hello")) return ICON_HELLO;

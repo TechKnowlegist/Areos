@@ -46,7 +46,7 @@ void request_redraw(void);
 enum icon_kind {
     ICON_PROGRAM, ICON_SETTINGS, ICON_ABOUT, ICON_TERMINAL, ICON_CALCULATOR, ICON_NOTES,
     ICON_STARFIELD, ICON_HELLO, ICON_COUNTDOWN, ICON_OOPS, ICON_POWER, ICON_RESTART, ICON_LOGO,
-    ICON_BROWSER, ICON_QUICK, ICON_FILES,
+    ICON_BROWSER, ICON_QUICK, ICON_FILES, ICON_DOOM,
 };
 
 void icon_draw(struct gui_canvas *c, enum icon_kind kind, int x, int y, int size);
@@ -78,6 +78,7 @@ extern struct launchable launchables[MAX_LAUNCHABLES];
 extern int launchable_count;
 
 void launch(int index);
+bool launch_file(const char *program, const char *argument);   // false if it isn't a program we can run
 
 // ---- Actions: what an item does when chosen ----
 // action = kind * 1000 + index
@@ -192,7 +193,7 @@ extern int slider_step;
 // Handy for apps: open a window and move keyboard focus into it.
 void open_window(enum window_kind kind);
 void settings_show_page(int page);
-void notes_open_file(int id);         // load a file from the in-memory file system into Notes and show it
+void notes_open_file(int id);         // load a file into Notes and show it
 void notes_file_deleted(int id);      // Files is about to delete this (so Notes lets go of it)
 int files_current_dir(void);          // the folder Files is showing   // Settings window, on one of its pages
 

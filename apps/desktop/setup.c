@@ -112,7 +112,7 @@ static const char *body(void) {
         return "AREOS reads the screen out loud, and describes it in text for screen readers "
                "like NVDA. Choose how much it says.";
     case INSTALL:
-        return "AREOS can't write to a disk yet, so nothing here changes your computer. "
+        return "Your files and settings are already kept on AREOS's own disk. Installing onto a real computer isn't ready, so nothing here changes yours. "
                "Later you'll pick a disk and partitions here.";
     default:
         return "The fourth OS is ready. Press Start to go to your desktop.";

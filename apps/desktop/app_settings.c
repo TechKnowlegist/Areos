@@ -217,7 +217,7 @@ static void draw(struct gui_canvas *c, struct gui_item *items, int count, int fo
             icon_draw(c, ICON_LOGO, c->width - 140, c->height - 150, 110);
         } else {
             gui_text_wrapped(c, PAGE_X, 160, c->width - PAGE_X - 24,
-                             "Your settings are kept in memory until AREOS turns off.",
+                             "Your settings are remembered, as long as AREOS has a disk.",
                              theme->text_dim, 1);
         }
         break;

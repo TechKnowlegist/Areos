@@ -47,6 +47,24 @@ Pixels are `uint32_t` values in `0x00RRGGBB` form, row by row. A small picture l
 
 While your app shows graphics, anything it prints still goes to the terminal, so tell the user what's happening in words. That's what lets screen-reader users follow along.
 
+## Files and sound
+
+| Function                                   | What it does                                 |
+|--------------------------------------------|----------------------------------------------|
+| `areos_file_open(path, mode)`              | Open a file: `AREOS_FILE_READ`, `_REPLACE` or `_UPDATE` |
+| `areos_file_read` / `areos_file_write`     | Read or write the next bytes                 |
+| `areos_file_seek`, `areos_file_size`, `areos_file_close` | What they sound like           |
+| `areos_folder_open`, `areos_folder_next`   | Look through a folder                        |
+| `areos_folder_make`, `areos_file_remove`, `areos_file_rename` | Change what's on the disk |
+| `areos_get_argument(buffer, size)`         | What you were asked to open, if anything     |
+| `areos_sound_room()`, `areos_sound_play(samples, frames)` | Play 48 kHz stereo sound      |
+
+Paths look like `/Documents/Shopping.txt`. Files that came with AREOS can be read as `disc:/name`. Negative answers are errors (see `AREOS_FILE_NOT_FOUND` and friends). `apps/doom` uses all of these.
+
+## PCs and ARM
+
+Apps built from C work on both kinds of processor without changes: `make` builds them for PCs and `make ARCH=aarch64` for ARM. A `.arx` file itself only runs on the kind it was built for.
+
 ## The GUI toolkit
 
 `apps/include/gui.h` has what the desktop is built with: drawing rectangles and text onto a canvas, the dark and light themes, and accessibility helpers. Give every clickable thing a `struct gui_item` with a name and a role, and call `gui_announce_item` when it gets focus, so screen-reader users hear it. See `apps/desktop/` for a full example (start with `desktop.h`, which explains how the parts fit together). Apps made of several files go in a folder and are listed in `FOLDER_APPS` in `apps/GNUmakefile`. Also useful: `areos_mouse_event`, `areos_date_time`, `areos_setting_get`/`areos_setting_set` (the theme the user picked is `AREOS_SETTING_THEME`), and `areos_launch` to open another app.

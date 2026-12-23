@@ -4,6 +4,8 @@
 # Delete the target of a failed recipe.
 .DELETE_ON_ERROR:
 
+.DEFAULT_GOAL := all
+
 # Target architecture to build for. Default to x86_64.
 #   make                 an AREOS for PCs
 #   make ARCH=aarch64    an AREOS for ARM (like Snapdragon laptops)
@@ -39,6 +41,14 @@ ifeq ($(HIDE_HOST_POINTER),yes)
         QEMUFLAGS += -display sdl,show-cursor=off
     endif
 endif
+
+# A disk, where your AREOS files and settings live. It's an ordinary file,
+# made the first time; delete it to start fresh.
+DISK := areos-disk.img
+QEMUFLAGS += -drive if=none,id=disk,format=raw,file=$(DISK) -device virtio-blk-pci,drive=disk
+$(DISK):
+	truncate -s 512M $@
+run run-hdd run-bios run-hdd-bios: | $(DISK)
 
 # A network card (Intel e1000), connected to the internet through your
 # computer's own connection.
